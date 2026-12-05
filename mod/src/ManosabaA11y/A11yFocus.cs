@@ -29,16 +29,18 @@ namespace ManosabaA11y
 {
     internal static class A11yFocus
     {
-        private const float ScanInterval = 0.35f;
-
-        private static float _nextScan;
+        // 界面事件触发扫描；选中项失效时用帧数退避兜底，不用真实时间做门控。
+        // 这样即使 Options 打开时 HandleVisibilityChanged 没来，也能在一两帧内发现选中项不属于当前 UI。
+        private static int _nextScanFrame;
+        private static bool _forceScan;
         internal static GameObject LockedSlider;
         internal static int LockUntilFrame;
 
         /// <summary>UI 显示/隐藏事件把下一次扫描提前；避免只靠定时轮询猜界面。</summary>
         internal static void RequestScan()
         {
-            _nextScan = 0f;
+            _forceScan = true;
+            _nextScanFrame = 0;
         }
 
         internal static bool IsFocusLocked(GameObject selected)
@@ -62,7 +64,7 @@ namespace ManosabaA11y
 
         internal static void Tick()
         {
-            // 按键边沿只在按下的那一帧有效，必须每帧读；扫描/建图才按 0.35s 节流。
+            // 按键边沿只在按下的那一帧有效，必须每帧读；资源扫描只在界面事件/失效时做。
             TrackSelection();
             if (_items.Count > 0) HandleActivation(_items);
 
@@ -74,60 +76,89 @@ namespace ManosabaA11y
                 _announcedSel = null;
             }
 
-            if (Time.unscaledTime < _nextScan) return;
-            _nextScan = Time.unscaledTime + ScanInterval;
+            GameObject cur = EventSystem.current == null ? null : EventSystem.current.currentSelectedGameObject;
+            bool invalid = _items.Count > 0 && !Contains(_items, cur);
+            bool needScan = _forceScan || _ui == null || invalid;
 
-            try
+            if (needScan && Time.frameCount >= _nextScanFrame)
             {
-                CustomUI best = FindActiveUi();
-                if (best == null)
+                _forceScan = false;
+                _nextScanFrame = Time.frameCount + 2;
+                try
                 {
-                    if (_ui != null) A11yHost.Diag("A11yFocus: 无可见 CustomUI");
-                    _ui = null;
-                    _items.Clear();
-                    _signature = "";
-                    return;
+                    ScanAndSeed();
                 }
-
-                if (!ReferenceEquals(best, _ui))
+                catch (Exception e)
                 {
-                    _ui = best;
-                    _items.Clear();
-                    _signature = "";
+                    A11yHost.Diag("A11yFocus: " + e.GetType().Name + ": " + e.Message);
                 }
-
-                Collect(best, _items);
-                if (_items.Count == 0) return;
-
-                string sig = Signature(_items);
-                if (!string.Equals(sig, _signature, StringComparison.Ordinal))
-                {
-                    _signature = sig;
-                    ApplyNavigation(_items);
-                    A11yHost.Diag("A11yFocus: ui=" + best.GetType().Name + " items=" + _items.Count
-                                  + " [" + Describe(_items) + "]");
-                }
-
-                SeedSelection(best, _items);
-                // 游戏在 SetFocus/FocusObject 时可能把 Navigation 还原成预制体里的 None，
-                // 所以种子之后再补一次；只在选中项变化时打日志，便于核对方向键顺序。
-                ApplyNavigation(_items);
-                GameObject sel = EventSystem.current == null ? null : EventSystem.current.currentSelectedGameObject;
-                if (!ReferenceEquals(sel, _announcedSel))
-                {
-                    _announcedSel = sel;
-                    A11yHost.Diag("A11yFocus: sel -> " + PathOf(sel));
-                    Announce(sel);
-                    RememberSlider(sel);
-                }
-                else
-                {
-                    AnnounceSliderChange(sel);
-                }
+                cur = EventSystem.current == null ? null : EventSystem.current.currentSelectedGameObject;
+                // 扫描后仍不属于当前 UI：说明该界面没有可导航控件或 FindActiveUi 没找到，
+                // 退避 30 帧，避免每帧全场景扫描拖慢游戏。
+                if (invalid && _items.Count > 0 && !Contains(_items, cur))
+                    _nextScanFrame = Time.frameCount + 30;
             }
-            catch (Exception e)
+
+            // 选中项变化只播报一次；选中项不属于当前 UI 时不播报（避免念到隐藏界面）。
+            if (Contains(_items, cur) && !ReferenceEquals(cur, _announcedSel))
             {
-                A11yHost.Diag("A11yFocus: " + e.GetType().Name + ": " + e.Message);
+                _announcedSel = cur;
+                A11yHost.Diag("A11yFocus: sel -> " + PathOf(cur));
+                Announce(cur);
+                RememberSlider(cur);
+            }
+            else if (ReferenceEquals(cur, _announcedSel))
+            {
+                AnnounceSliderChange(cur);
+            }
+        }
+
+        /// <summary>
+        /// 只在界面显示/隐藏、当前选中失效、或首次启动时扫一次；
+        /// 不再每 0.35s 扫 Resources.FindObjectsOfTypeAll。
+        /// </summary>
+        private static void ScanAndSeed()
+        {
+            CustomUI best = FindActiveUi();
+            if (best == null)
+            {
+                if (_ui != null) A11yHost.Diag("A11yFocus: 无可见 CustomUI");
+                _ui = null;
+                _items.Clear();
+                _signature = "";
+                _announcedSel = null;
+                return;
+            }
+
+            if (!ReferenceEquals(best, _ui))
+            {
+                _ui = best;
+                _items.Clear();
+                _signature = "";
+            }
+
+            Collect(best, _items);
+            if (_items.Count == 0)
+            {
+                // 界面正在淡入/切页时 alpha 还不满足，控件会被过滤光。
+                // 不能把 _ui 留在“有 UI 但 0 项”状态，否则 invalid=false 就再也不会重扫。
+                _ui = null;
+                _signature = "";
+                _nextScanFrame = Time.frameCount + 30;
+                return;
+            }
+
+            // 游戏在 SetFocus/FocusObject 时可能把 Navigation 还原成预制体里的 None；
+            // 每次重新扫描后补一次，之后由 EventSystem 自己处理方向键。
+            ApplyNavigation(_items);
+            SeedSelection(best, _items);
+
+            string sig = Signature(_items);
+            if (!string.Equals(sig, _signature, StringComparison.Ordinal))
+            {
+                _signature = sig;
+                A11yHost.Diag("A11yFocus: ui=" + best.GetType().Name + " items=" + _items.Count
+                              + " [" + Describe(_items) + "]");
             }
         }
 

@@ -34,6 +34,9 @@
 **怎么修**：
 1. 新增 `A11yFocus.cs`：只对当前可见的 `CustomUI` 补 `FocusObject`、显式 `Navigation` 与初始选中；
    选中项始终是游戏自己的 `EventSystem.currentSelectedGameObject`。不新增模式、不新增热键、不画覆盖层。
+   扫描由 `CustomUI.HandleVisibilityChanged` 事件和“选中项失效”触发，按 2/30 帧退避；不再 0.35s 轮询
+   `Resources.FindObjectsOfTypeAll<CustomUI>`。设置页淡入时控件可能被 alpha 过滤成 0 项，此时清空
+   `_ui` 并退避重扫，避免“有 UI 但 0 项”后再也不扫描。
 2. 左右键只改当前 `Slider.value`（`Slider.OnMove` 补丁），并在 2 帧内拒绝 `EventSystem.SetSelectedGameObject`
    把焦点移出滑条；非滑条控件由 `FocusNavPatch.cs` 在 `Selectable.OnMove` 的 Prefix 里吞掉左右
    （Toggle/Dropdown 自带的左右改值也不再生效）；上下键走游戏自己的 `Navigate`。
@@ -43,7 +46,7 @@
 5. `Reader` 增加 `VoiceState`（Unknown/Unvoiced/Voiced），逐 `parts` id 命中配音表；
    有配音行先 `Remember(角色名：正文)`，然后完全静默（`CfgAnnounceOnVoiced` 默认 false）；
    `CfgSpeakWhenUnknown` 默认改 false；表解压失败或非旁白行查不到 id 时 fail-closed 为 Unknown；
-   配 `CfgVoiceGateVersion` 自动迁移旧配置（v2 未知默认、v3 沉默键、v4 含角色名静默、v5 数字键关闭）。
+   配 `CfgVoiceGateVersion` 自动迁移旧配置（v2 未知默认、v3 沉默键、v4 含角色名静默、v5 数字键关闭、v6 清理非法沉默键 `"0"`）。
 6. `@printDebate` 的 `print:Debate` 也按议论闸门处理；重读仍直接 `Speech.Speak`，不经过闸门。
 7. 生产路径删除 `InputInject.Click`：地图改调 `MapAreaFocusButton` 的 pointerClick/onClick，证物改
    `Button.onClick`；`ClickArea` 只在 pointerClick 未处理时补一次 `onClick`，不再双派发。
@@ -56,7 +59,8 @@
 - 设置：文字页打开即种到“文字显示速度”滑条；Right×3 播报 8/10→9/10→10/10，Left 回 9/10；
   在“文本跳过模式”开关上单按 Right 只出现 `FocusNav: block UnityEngine.UI.Toggle dir=Right`，选中项 2 秒内不变，Down 才到 `_2`；非滑条左右现在已单独复测。
 - 单元/套件：`unit.selftest` 69/69（`SELFTEST SUMMARY total=69 pass=69 fail=0`）；`menu.title` 5/5（`focus-title3`）、
-  `story.adv` 4/4（`focus-story`）、`story.voice_gate` 3/3（`focus-voiced`），均为 2026-12-05 实跑。
+  `story.adv` 4/4（`focus-story`）、`story.voice_gate` 3/3（`focus-voiced`），均为 2026-12-05 实跑；
+  事件化 `A11yFocus` 后 `focus-final6` 复跑仍 4/4（35/46/75/183 秒）。
   套件 Harness 已修 F: 游戏路径、子进程窗口查找（启动器 PID 没有窗口）、标题用例改断言 `A11yFocus`。
 - 配音：`Reader.voiced[reveal] id=0101Adv02_Ema001 => 有配音，跳过正文 重读缓冲=樱羽艾玛：——不对！`，
   日志无 `[朗读]`；无配音旁白照读；紧接 `=` 得到 `重读: 樱羽艾玛：——不对！` + `[朗读] 樱羽艾玛：——不对！`。

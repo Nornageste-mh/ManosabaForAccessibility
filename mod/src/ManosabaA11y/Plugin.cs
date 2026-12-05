@@ -509,7 +509,9 @@ namespace ManosabaA11y
                               + (sp.Alt ? " +Alt" : "") + (sp.Ctrl ? " +Ctrl" : "") + (sp.Shift ? " +Shift" : ""));
                 else
                     L.LogWarning("[a11y] 导航开关键认不出来：" + CfgNavKey.Value + " —— " + why);
-                if (Hotkey.Parse(CfgSilenceKey.Value, out sp, out why))
+                if (string.IsNullOrEmpty(CfgSilenceKey.Value))
+                    L.LogInfo("[a11y] 沉默按键=留空（停用）");
+                else if (Hotkey.Parse(CfgSilenceKey.Value, out sp, out why))
                     L.LogInfo("[a11y] 沉默按键=" + CfgSilenceKey.Value + " -> KeyCode." + sp.Key);
                 else
                     L.LogWarning("[a11y] 沉默按键认不出来: " + why);
@@ -625,8 +627,8 @@ namespace ManosabaA11y
                 "选项面板出现时把每条选项念出来。");
             CfgChoiceHotkeys = Config.Bind("朗读", "数字键选择选项（旧）", false,
                 "按 1-9 直接选对应选项。默认关闭：菜单应只用方向键+回车，数字键是违反 Framework X7 的旧路径。");
-            CfgSilenceKey = Config.Bind("朗读", "沉默按键", "0",
-                "按一下立刻停止朗读（不改变游戏状态）。");
+            CfgSilenceKey = Config.Bind("朗读", "沉默按键", "",
+                "按一下立刻停止朗读（不改变游戏状态）；留空表示停用。");
             // 默认 `=`：Backspace 会和本作自带的“返回上一句”键冲突（玩家实测），
             //   `=` 在这作里没有原生用途，也就不会被游戏抢。
             CfgRepeatKey = Config.Bind("朗读", "重读按键", "=",
@@ -821,6 +823,18 @@ namespace ManosabaA11y
                     CfgVoiceGateVersion.Value = 5;
                     Config.Save();
                     L.LogInfo("[a11y] cfg 迁移：数字键直选默认关闭（改走方向键+回车）");
+                }
+                // v6：v3 曾把空沉默键写成 "0"，但 Hotkey 明确拒绝纯数字（KeyCode.None），
+                // 结果是启动日志每次都警告。改回空串（停用），不再制造假默认值。
+                if (CfgVoiceGateVersion != null && CfgVoiceGateVersion.Value < 6)
+                {
+                    if (CfgSilenceKey != null && CfgSilenceKey.Value == "0")
+                    {
+                        CfgSilenceKey.Value = "";
+                        L.LogInfo("[a11y] cfg 迁移：非法沉默按键 \"0\" -> 留空（停用）");
+                    }
+                    CfgVoiceGateVersion.Value = 6;
+                    Config.Save();
                 }
             }
             catch (Exception e) { A11yHost.Diag("cfg 配音闸门迁移: " + e.Message); }

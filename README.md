@@ -172,7 +172,7 @@ Enabled = false
 | 键 | 作用 |
 |---|---|
 | `1`–`9`（旧，默认关闭） | 选项 / 地点 / 证物：数字键直选。违反 Framework X7，配置里「数字键选择选项（旧）」默认 false；新路径是方向键+回车 |
-| `0` | 立刻停止朗读（沉默键，不改变游戏状态） |
+| （默认留空） | 停止朗读；旧默认 `0` 被 Hotkey 判为非法纯数字，已迁移清空 |
 | `=` | 重读上一句剧情 / 选项（有配音的句子只进缓冲、不自动念；按 `=` 才念） |
 | `↑` `↓` | 移动游戏自己的界面焦点（无模式；念出名称、角色与 `1 / N`） |
 | `←` `→` | **只**调整当前滑条；焦点不离开滑条，非滑条控件不响应左右 |
@@ -390,7 +390,9 @@ mod/
     Speech.cs / Nvda.cs / Sapi.cs / Zdsr.cs      语音后端（平台层）
     Hotkey.cs / KeyEdge.cs / GlobalKeys.cs / InputSysKeys.cs   热键（Win32 GetAsyncKeyState + InputSystem）
     Repeat.cs               播报的唯一出口（L3 层不许直接调 Speech.Speak）
-    UiNav.cs                界面导航扫描（平台层）
+    A11yFocus.cs            游戏原生焦点补线（无模式、事件驱动）
+    FocusNavPatch.cs        非滑条 Selectable 的左右键拦截
+    UiNav.cs                旧界面导航扫描（仅保留标签/描述/自测，不再作为主路径）
     UiVis.cs                可见性判定（沿父链查 CanvasGroup.alpha）
     TextProc.cs             文本清洗 / 说话人 / 该不该读（逐作）
     Reader.cs               朗读编排：pending 缓冲 + 去重 + 可见性 + 说话人前缀
@@ -436,7 +438,7 @@ tools/                  仓库维护脚本（check-staged.ps1 等）
 | 选项 | `Naninovel.UI.ChoiceHandlerPanel.AddChoiceButton(ChoiceState)` Postfix → `Choices.OnButtonAdded` |
 | 审判辩论 | `DebateTextPrinterPanel.AddMessage(PrintedMessage)` / `SetMessages(IReadOnlyList<PrintedMessage>)` |
 | 文本语言切换 | `ILocalizationManager.SelectLocale("zh-Hans")` |
-| 界面导航 | 平台层 `UiNav` 每帧扫描（`TickUiNav` 钩子）+ `UiNav.Game.cs` 逐作规则 |
+| 界面导航 | `A11yFocus` 复用游戏 `CustomUI.selectables`/EventSystem；界面显示事件触发扫描，选中失效时 2/30 帧退避，不再每帧扫全场景 |
 
 ### 几条踩过的坑（改之前请先读）
 
