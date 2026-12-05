@@ -15,7 +15,7 @@
 | 运行与构建 | 见 [`docs/交互形态判定.md`](docs/交互形态判定.md) §15；`dotnet build -c Release -p:ManosabaGameDir=<游戏目录>` |
 | 依赖 | BepInEx 6.0.0-be.788、Il2CppInterop、.NET 6、游戏 Unity 6000.0.48f1 IL2CPP；第三方 DLL 来源见 `NOTICE.md` |
 | 无障碍影响 | 改善：剧情/界面朗读、无模式键盘焦点、滑条左右调整；风险：焦点不可见、地图选点/处刑长按尚未实机复测、部分页面未实测 |
-| 验收 | 三层：插件内 SelfTest、`tests/Suite.ps1` 进程外套件、NVDA 人工走查；实机记录见 `CHANGELOG.md` 与 `docs/` |
+| 验收 | 三层：插件内 SelfTest、`tests/Suite.ps1` 进程外套件、NVDA 人工走查；人工清单见 [docs/NVDA人工走查清单.md](docs/NVDA人工走查清单.md)，实机记录见 `CHANGELOG.md` 与 `docs/` |
 | 待办与风险 | 地图选点、处刑未实机、Toast 尚未实机触发、HintDisplay、存档/手册/记录/鉴赏逐页实测、标题抢焦点 1–3 帧 |
 
 > ## Framework 第 0 条纪律
