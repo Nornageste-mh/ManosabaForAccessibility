@@ -957,6 +957,9 @@ namespace ManosabaA11y
 
         private static HashSet<string> _voiced;
 
+        /// <summary>语音表是否解压失败。失败时 Reader 必须 fail-closed（一律不朗读）。</summary>
+        internal static bool Broken { get; private set; }
+
         /// <summary>有配音的行 id 集合（首次访问时解压）。</summary>
         internal static HashSet<string> Voiced
         {
@@ -980,8 +983,9 @@ namespace ManosabaA11y
                 }
                 catch (Exception e)
                 {
-                    // 解压失败不能让朗读链崩：退回「空表」= 每行都当无配音照常朗读，
-                    // 行为退化为「全部朗读」，比整部游戏没声音好。
+                    // 解压失败不能让朗读链崩，但也不能把有配音行当无配音念：
+                    // 标记 Broken，Reader 侧一律按 Unknown（默认不朗读）处理。
+                    Broken = true;
                     A11yHost.Diag("VoiceLineIds: 解压失败 " + e.Message);
                 }
                 _voiced = set;

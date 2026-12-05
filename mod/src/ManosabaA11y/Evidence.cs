@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Text;
 using UnityEngine;
 using UnityEngine.UI;
@@ -915,38 +915,22 @@ namespace ManosabaA11y
             catch (Exception e) { A11yHost.Diag("EVIDENCE 点出示失败: " + e.Message); }
         }
 
-        /// <summary>真实输入点击：换算屏幕坐标后走 InputSystem 事件队列（本作只认这个）。</summary>
+        /// <summary>调用按钮自己的 onClick；不合成鼠标坐标、不伪造输入。</summary>
         private static bool ClickButton(Selectable sel)
         {
             if (sel == null) return false;
             try
             {
-                bool ok = sel.TryCast<UnityEngine.UI.Button>() != null;
-                UnityEngine.RectTransform rt = sel.transform.TryCast<UnityEngine.RectTransform>();
-                if (rt == null) { A11yHost.Diag("EVIDENCE 注入点击：拿不到 RectTransform"); return false; }
-                UnityEngine.Canvas canvas = sel.GetComponentInParent<UnityEngine.Canvas>();
-                UnityEngine.Camera cam = null;
-                if (canvas != null && canvas.renderMode != UnityEngine.RenderMode.ScreenSpaceOverlay)
-                    cam = canvas.worldCamera;
-                // WorldSpace 画布（手册的「出示证据」按钮就在这层）没有 worldCamera，
-                // 用 null 换算出来是负数屏幕坐标（ev4 实测 screen=-7,-2），点击落到屏幕外。
-                if (canvas != null && canvas.renderMode == UnityEngine.RenderMode.WorldSpace && cam == null)
-                    cam = UnityEngine.Camera.main;
-                UnityEngine.Vector2 sp = UnityEngine.RectTransformUtility.WorldToScreenPoint(cam, rt.position);
-                // 越界就不点（WorldSpace 换算失败时会得到负数坐标，点到屏幕外毫无反应，
-                // 更糟的是可能点到别的按钮上）。日志里留下算出来的坐标是这台全黑桌面唯一的落点证据。
-                if (sp.x < 0f || sp.y < 0f || sp.x > UnityEngine.Screen.width || sp.y > UnityEngine.Screen.height)
+                if (!sel.IsInteractable())
                 {
-                    A11yHost.Diag("EVIDENCE 注入点击放弃：坐标越界 name=" + sel.name
-                                  + " screen=" + sp.x.ToString("0") + "," + sp.y.ToString("0")
-                                  + " canvas=" + (canvas == null ? "?" : canvas.renderMode.ToString()));
+                    A11yHost.Diag("EVIDENCE 点击跳过：不可交互 name=" + sel.name);
                     return false;
                 }
-                InputInject.Click(sp.x, sp.y, 0.16f);
-                A11yHost.Diag("EVIDENCE 注入点击 name=" + sel.name + " screen="
-                              + sp.x.ToString("0") + "," + sp.y.ToString("0")
-                              + " canvas=" + (canvas == null ? "?" : canvas.renderMode.ToString()));
-                return ok;
+                UnityEngine.UI.Button button = sel.TryCast<UnityEngine.UI.Button>();
+                if (button == null) { A11yHost.Diag("EVIDENCE 点击失败：不是 Button"); return false; }
+                button.onClick.Invoke();
+                A11yHost.Diag("EVIDENCE 调用 onClick name=" + sel.name);
+                return true;
             }
             catch (Exception e) { A11yHost.Diag("EVIDENCE.ClickButton: " + e.Message); return false; }
         }

@@ -1,4 +1,4 @@
-﻿# 更新日志
+# 更新日志
 
 > 结构沿用 A11yFramework 的约定：顶部固定「版本方案」「版本清单」两节，
 > 每条写清「现象 → 后果 → 怎么修」。**没有实机复测的条目必须标注「尚未实机复测」**，
@@ -6,7 +6,7 @@
 
 ## 版本方案
 
-- 版本号是**纯数字四段**（`System.Version`）：当前 `0.1.0.0`。带字母的版本号会让
+- 版本号是**纯数字四段**（`System.Version`）：当前 `0.1.1.0`。带字母的版本号会让
   BepInEx **静默跳过整个插件**（日志只有一行 Warning）。
 - **升版克制**（按项目要求）：只有「玩家能感知的新功能」或「实机事故修复」才 +1 最后一段；
   纯文档、纯打包、纯内部重构一律不动版本号。`0.0.0.1 → 0.0.0.2` 这种小步走是正常节奏，
@@ -18,6 +18,58 @@
 - 发布 tag 写 `v<版本>`，例如 `v0.0.0.1`。
 
 ## 版本清单
+
+### v0.1.1.0（交互层按 Framework 第 0 条纪律重整；有配音剧情默认零朗读）
+
+**需求**（玩家）：把交互层改成符合 Framework 的形态——不新增导航模式/热键，方向键只导航控件，
+左右键只调滑条；有配音的剧情不朗读任何内容（包括角色名与剧情文本），但必须进入重读缓冲。
+
+**现象（旧交互，违反 Framework）**：
+- `Alt+Shift+F1` / `Tab` 进入补丁自己的「界面导航模式」，自建 `UiNav` 焦点索引，
+  每帧扫 `Resources.FindObjectsOfTypeAll<Selectable>()`；标题必须按组合键才能用方向键。
+- 有配音行靠静态表判断，但 `@printDebate` 的 `src` 是 `print:Debate`，绕开 `StartsWith("debate")` 闸门；
+  拿不到行 id 时 `CfgSpeakWhenUnknown` 默认 true，会把有配音行念出来。
+- 重读缓冲在 `ShouldRead`/去重/说话人开关之前，缓冲可能丢名字或漏行。
+
+**怎么修**：
+1. 新增 `A11yFocus.cs`：只对当前可见的 `CustomUI` 补 `FocusObject`、显式 `Navigation` 与初始选中；
+   选中项始终是游戏自己的 `EventSystem.currentSelectedGameObject`。不新增模式、不新增热键、不画覆盖层。
+2. 左右键只改当前 `Slider.value`（`Slider.OnMove` 补丁），并在 2 帧内拒绝 `EventSystem.SetSelectedGameObject`
+   把焦点移出滑条；非滑条控件由 `FocusNavPatch.cs` 在 `Selectable.OnMove` 的 Prefix 里吞掉左右
+   （Toggle/Dropdown 自带的左右改值也不再生效）；上下键走游戏自己的 `Navigate`。
+3. `Enter/Space` 用 `ExecuteEvents.Submit` 调游戏按钮自身提交；若游戏 `InputSystemUIInputModule.submit.action.triggered`
+   已处理则跳过，防双触发。
+4. `UiNav.Update()` 不再由 `Plugin.TickUiNav` 调用；旧 `CfgMenuNav` 仅保留兼容，不再驱动逻辑。
+5. `Reader` 增加 `VoiceState`（Unknown/Unvoiced/Voiced），逐 `parts` id 命中配音表；
+   有配音行先 `Remember(角色名：正文)`，然后完全静默（`CfgAnnounceOnVoiced` 默认 false）；
+   `CfgSpeakWhenUnknown` 默认改 false；表解压失败或非旁白行查不到 id 时 fail-closed 为 Unknown；
+   配 `CfgVoiceGateVersion` 自动迁移旧配置（v2 未知默认、v3 沉默键、v4 含角色名静默、v5 数字键关闭）。
+6. `@printDebate` 的 `print:Debate` 也按议论闸门处理；重读仍直接 `Speech.Speak`，不经过闸门。
+7. 生产路径删除 `InputInject.Click`：地图改调 `MapAreaFocusButton` 的 pointerClick/onClick，证物改
+   `Button.onClick`；`ClickArea` 只在 pointerClick 未处理时补一次 `onClick`，不再双派发。
+8. `CfgChoiceHotkeys` 默认 false；选项播报改「用方向键选择，按回车确认」。`A11yFocus` 把
+   `ChoiceHandlerPanel` 视为活动界面，`Choices.BlockChoiceRevert` 只放行玩家按 Up/Down 对应方向的移动，
+   阻止游戏把焦点自动拉回第一项；数字键直选仍可手动打开，但不再是默认路径（Framework X7）。
+
+**实机验证**：
+- 标题：5 项播报、3 次 Down → 新游戏/鉴赏/系统设置、Enter 打开设置。
+- 设置：文字页打开即种到“文字显示速度”滑条；Right×3 播报 8/10→9/10→10/10，Left 回 9/10；
+  在“文本跳过模式”开关上单按 Right 只出现 `FocusNav: block UnityEngine.UI.Toggle dir=Right`，选中项 2 秒内不变，Down 才到 `_2`；非滑条左右现在已单独复测。
+- 单元/套件：`unit.selftest` 69/69（`SELFTEST SUMMARY total=69 pass=69 fail=0`）；`menu.title` 5/5（`focus-title3`）、
+  `story.adv` 4/4（`focus-story`）、`story.voice_gate` 3/3（`focus-voiced`），均为 2026-12-05 实跑。
+  套件 Harness 已修 F: 游戏路径、子进程窗口查找（启动器 PID 没有窗口）、标题用例改断言 `A11yFocus`。
+- 配音：`Reader.voiced[reveal] id=0101Adv02_Ema001 => 有配音，跳过正文 重读缓冲=樱羽艾玛：——不对！`，
+  日志无 `[朗读]`；无配音旁白照读；紧接 `=` 得到 `重读: 樱羽艾玛：——不对！` + `[朗读] 樱羽艾玛：——不对！`。
+- 选项：`run-choice-nav.ps1` 中 Down 后 `setsel2 -> ChoiceButton_Adv(Clone)`、
+  `Choices: 阻止自动回拉 1 -> 0`、`[朗读] 选择了旁观，按钮`，随后进入 `Adv05` 并出现
+  `Reader.voiced[...Leia003]`，确认方向键+Enter 选择了第二项。
+- 单元自测：`unit.selftest` 69/69（`focus-selftest2`，环境变量被启动器清掉，改游戏根目录
+  `a11y_selftest.txt` 文件触发；`Harness` 在 `Stop-Game` 清理）。
+
+**未决**（详见 `docs/交互形态判定.md`）：地图/证物的新点击路径尚未实机复测；处刑长按无键盘等价；
+Toast/HintDisplay 未接线；存档/魔女手册/对话记录/鉴赏未逐页实机；标题偶尔被隐藏 `SaveLoadUI` 抢焦点 1–3 帧；
+`tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标 `Skip`（手工证据已通过）。
+
 
 ### v0.1.0.0（控制台窗口彻底不再出现；第一个「可以长期放着用」的版本）
 

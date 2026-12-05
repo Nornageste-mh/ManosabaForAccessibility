@@ -1,8 +1,11 @@
-﻿# Framework 施工笔记（ManosabaA11y / fw-skeleton 交付）
+# Framework 施工笔记（ManosabaA11y / fw-skeleton 交付）
 
+> 注（0.1.1.0）：本文件记录的是 0.1.0.0 之前的施工过程。其中「导航模式 / `Alt+Shift+F1` / Tab 进入」
+> 已在 0.1.1.0 停用；当前交互形态与证据见 [`交互形态判定.md`](交互形态判定.md)。
+>
 > 给 Lead 与后续逐作开发用。**只留可执行事实**，不抄 Framework 文档原文。
-> 仓库：`D:\DSHWorkSpace\Framework`（只读，未做任何修改）。
-> 本工程：`D:\DSHWorkSpace\manosaba_a11y`（`mod\` 是骨架，docs/probe/re 由全队共用）。
+> 仓库：`D:\DSHWorkspace\Framework`（只读，未做任何修改）。
+> 本工程：`D:\DSHWorkspace\无障碍模组开发\manosaba_a11y`（`mod\` 是骨架，docs/probe/re 由全队共用）。
 > 生成时间：2026-10-28，P2 骨架阶段。
 
 ---

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Naninovel;
@@ -42,6 +42,17 @@ namespace ManosabaA11y
         private static float _lastAt = -999f;
         private static int _spoken;
 
+        /// <summary>
+        /// 一行台词的配音判定。Unknown 表示消息级入口没有拿到行 id（文本级兜底、辩论 SetText 等）；
+        /// 按产品要求，Unknown 默认**不朗读**，避免把有配音的剧情误念出来。
+        /// </summary>
+        private enum VoiceState
+        {
+            Unknown = 0,
+            Unvoiced = 1,
+            Voiced = 2
+        }
+
         private sealed class Pending
         {
             public string Raw;
@@ -49,6 +60,8 @@ namespace ManosabaA11y
             public string AuthorLabel;
             /// <summary>剧本行 id（= 语音 clip 名），用来判断这一行有没有配音。</summary>
             public string LineKey;
+            /// <summary>这一行的配音判定；只由消息级入口写入，文本级永远 Unknown。</summary>
+            public VoiceState Voice;
             public float At;
             public string Src;
         }
@@ -126,7 +139,24 @@ namespace ManosabaA11y
                     A11yHost.Diag("HOOK print author id=[" + authorId + "] label=[" + authorLabel + "]");
 
                 // ★ 辩论台词的 printerId 是 WitchTrials.Views.PrintDebateText.DebatePrinterId（实读 == "Debate"）
-                Register(raw, authorId, authorLabel, "print:" + printerId, LineKeyOf(msg));
+                //   一行可能有多个 part（尤其带注音/分段），配音判定必须逐 part 查：任一命中即 Voiced。
+                string[] keys = LineKeysOf(msg);
+                VoiceState voice = VoiceState.Unknown;
+                if (keys.Length > 0 && !VoiceLineIds.Broken)
+                {
+                    voice = VoiceState.Unvoiced;
+                    bool hit = false;
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        if (VoiceLineIds.Has(keys[i])) { hit = true; break; }
+                    }
+                    // fail-closed：有说话人（非旁白）却查不到配音表 → 按未知处理（默认不念），
+                    // 宁可漏念无配音对白，也不能把表外/新版本新增的配音对白念出来。
+                    if (hit) voice = VoiceState.Voiced;
+                    else if (!string.IsNullOrEmpty(authorId)) voice = VoiceState.Unknown;
+                }
+                Register(raw, authorId, authorLabel, "print:" + printerId,
+                         keys.Length > 0 ? keys[0] : "", voice);
             }
             catch (Exception e) { A11yHost.Diag("Reader.OnPrint: " + e.Message); }
         }
@@ -354,7 +384,7 @@ namespace ManosabaA11y
                 if (p == null) return;
                 if (Time.unscaledTime - p.At < PendingDelay) return;
                 _pending = null;
-                SpeakNow(p.Raw, p.AuthorId, p.AuthorLabel, p.Src, p.LineKey);
+                SpeakNow(p.Raw, p.AuthorId, p.AuthorLabel, p.Src, p.LineKey, p.Voice);
             }
             catch (Exception e) { A11yHost.Diag("Reader.Tick: " + e.Message); }
         }
@@ -367,20 +397,24 @@ namespace ManosabaA11y
         ///   `RE_PRINT_PARTS [0]{id='0101Adv05_Narrative001' ...}`。
         ///   PrintedMessage.Text 里**不含** `|#id|` 标记，正则文本是拿不到 id 的。
         /// </summary>
-        private static string LineKeyOf(PrintedMessage msg)
+        private static string[] LineKeysOf(PrintedMessage msg)
         {
             try
             {
                 var parts = msg.Text.parts;   // Il2CppReferenceArray<LocalizableTextPart>（有 Length / 索引器）
-                if (parts == null || parts.Length <= 0) return "";
-                LocalizableTextPart p = parts[0];
-                if (p == null) return "";
-                return p.id ?? "";
+                if (parts == null || parts.Length <= 0) return Array.Empty<string>();
+                var keys = new List<string>(parts.Length);
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    LocalizableTextPart p = parts[i];
+                    if (p != null && !string.IsNullOrEmpty(p.id)) keys.Add(p.id);
+                }
+                return keys.ToArray();
             }
             catch (Exception e)
             {
-                A11yHost.Diag("Reader.LineKey: " + e.Message);
-                return "";
+                A11yHost.Diag("Reader.LineKeys: " + e.Message);
+                return Array.Empty<string>();
             }
         }
 
@@ -392,11 +426,22 @@ namespace ManosabaA11y
             _pending = null;
             _panelRaw.Clear();
             _lastLine = "";
+            _spoken = 0;
+            _advAuthorId = "";
+            _advAuthorLabel = "";
+            _advAuthorAt = -999f;
+            _lastAnnouncedTimerSec = -1;
+            _lastAnnouncedHp = -1;
+            _timeUpAnnounced = false;
+            _lastTrialAnnounceAt = -999f;
+            // 场景/读档切换后旧的重读缓冲不再有意义，清掉避免按重读键念上一场戏。
+            try { Repeat.Clear(); } catch (Exception e) { A11yHost.Diag("Reader.Reset.Repeat: " + e.Message); }
         }
 
         // ==================== 内部 ====================
 
-        private static void Register(string raw, string authorId, string authorLabel, string src, string lineKey = "")
+        private static void Register(string raw, string authorId, string authorLabel, string src,
+                                     string lineKey = "", VoiceState voice = VoiceState.Unknown)
         {
             if (string.IsNullOrEmpty(raw)) return;
 
@@ -407,17 +452,29 @@ namespace ManosabaA11y
             {
                 if (TextProc.Fingerprint(old.Raw) == TextProc.Fingerprint(raw))
                 {
-                    old.At = Time.unscaledTime;
-                    // 行 id 只可能从消息级入口来（文本级入口没有 PrintedMessage）：
-                    // 后到的这条带了 id 就补上，避免「先到的是 reveal、拿不到配音判定」。
-                    if (string.IsNullOrEmpty(old.LineKey) && !string.IsNullOrEmpty(lineKey))
-                        old.LineKey = lineKey;
-                    return;
+                    // 同文但不同行 id / 不同说话人 = 两句同台词，不能合并（会把其中一句吞掉）。
+                    bool differentLine = !string.IsNullOrEmpty(old.LineKey) && !string.IsNullOrEmpty(lineKey)
+                                         && old.LineKey != lineKey;
+                    bool differentAuthor = !string.IsNullOrEmpty(old.AuthorId) && !string.IsNullOrEmpty(authorId)
+                                           && old.AuthorId != authorId;
+                    if (!differentLine && !differentAuthor)
+                    {
+                        old.At = Time.unscaledTime;
+                        // 行 id 只可能从消息级入口来（文本级入口没有 PrintedMessage）：
+                        // 后到的这条带了 id 就补上，避免「先到的是 reveal、拿不到配音判定」。
+                        if (string.IsNullOrEmpty(old.LineKey) && !string.IsNullOrEmpty(lineKey))
+                            old.LineKey = lineKey;
+                        // 同一行被多个入口登记时，配音判定只能升级不能降级：
+                        // reveal 先到（Unknown）→ print 后到（Voiced）必须变成 Voiced，
+                        // 否则会在 0.35 秒后把有配音的台词念出来。
+                        if ((int)voice > (int)old.Voice) old.Voice = voice;
+                        return;
+                    }
                 }
 
                 // 真的是新的一句顶掉旧的一句 → 先把旧的念掉（快进时宁可多念，不可漏念）
                 _pending = null;
-                SpeakNow(old.Raw, old.AuthorId, old.AuthorLabel, old.Src + "(flush)", old.LineKey);
+                SpeakNow(old.Raw, old.AuthorId, old.AuthorLabel, old.Src + "(flush)", old.LineKey, old.Voice);
             }
 
             _pending = new Pending
@@ -426,6 +483,7 @@ namespace ManosabaA11y
                 AuthorId = authorId,
                 AuthorLabel = authorLabel,
                 LineKey = lineKey,
+                Voice = voice,
                 At = Time.unscaledTime,
                 Src = src
             };
@@ -564,22 +622,14 @@ namespace ManosabaA11y
             new System.Text.RegularExpressions.Regex(@"_([A-Za-z][A-Za-z0-9]*?)\d{3}$",
                 System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        private static void SpeakNow(string raw, string authorId, string authorLabel, string src, string lineKey = "")
+        private static void SpeakNow(string raw, string authorId, string authorLabel, string src,
+                                     string lineKey = "", VoiceState voice = VoiceState.Unknown)
         {
             if (string.IsNullOrEmpty(raw)) return;
             if (!TextProc.ShouldRead(raw)) return;
 
             string text = TextProc.Clean(raw);
             if (TextProc.IsTrivial(text)) return;
-
-            // —— 去重：同一句 2.5 秒内只念一次（消息级与文本级钩子会重复触发）
-            string fp = TextProc.Fingerprint(raw);
-            float now = Time.unscaledTime;
-            if (fp.Length > 0 && fp == _lastFp && now - _lastAt < DedupeWindow)
-            {
-                A11yHost.Diag("Reader.dedupe: " + src);
-                return;
-            }
 
             // —— 说话人：优先 Naninovel 的 MessageAuthor，其次文本里的 `Ema: ` 前缀，
             //    最后查静态表 LineSpeakers（行 id → 作者 id）。
@@ -609,22 +659,32 @@ namespace ManosabaA11y
 
             bool withName = speaker.Length > 0
                             && (Plugin.CfgSpeakName == null || Plugin.CfgSpeakName.Value);
-            string line = withName ? (speaker + "：" + text) : text;
+            // 缓冲永远带名字（“谁说了什么”是重读的核心信息），朗读是否带名字另由 withName 决定。
+            string bufLine = speaker.Length > 0 ? (speaker + "：" + text) : text;
+            string line = withName ? bufLine : text;
 
+            // ★ 先入缓冲、再去重/闸门：被去重或“有配音不念”的行，玩家按重读键都必须还能听到。
+            //   这也是本作产品要求的关键：有配音剧情默认零朗读，但完整进入重读缓冲。
+            Remember(bufLine);
+
+            // —— 去重：同一句 2.5 秒内只念一次（消息级与文本级钩子会重复触发）
+            string fp = TextProc.Fingerprint(raw);
+            float now = Time.unscaledTime;
+            if (fp.Length > 0 && fp == _lastFp && now - _lastAt < DedupeWindow)
+            {
+                A11yHost.Diag("Reader.dedupe: " + src);
+                return;
+            }
             _lastFp = fp;
             _lastAt = now;
             _spoken++;
 
-            // 先记进「可重读」缓冲：**有配音的行也要记**——语音跑过去了，退格重读中文正是玩家要的
-            // （《不存在》Plugin.cs:387-433 同一做法；这也是各个仓库的标配）。
-            Remember(line);
-
-            // —— 审判论轩闸门（玩家指定，0.0.0.11）：
+            // —— 审判论轩闸门：
             //    论战台词几乎全部带语音（语料 2,003 条里 99.4%），自动 TTS 会和语音
-            //    叠在一起互相盖；但**必须进可重读缓冲**（上面 Remember 已经做了），
-            //    玩家按重读键仍能听到中文台词。
-            //    不能用配音闸门代替：议论路径拿不到行 id（`debate:add` 不走 PrintedMessage）。
-            if (src.StartsWith("debate", StringComparison.Ordinal)
+            //    叠在一起互相盖；但**必须进可重读缓冲**（上面 Remember 已经做了）。
+            //    `@printDebate` 的 printerId 是 "Debate" → src="print:Debate"，
+            //    所以这里不能只 StartsWith("debate")，否则漏掉 1,988 行。
+            if (IsDebateSrc(src)
                 && (Plugin.CfgReadDebate == null || !Plugin.CfgReadDebate.Value))
             {
                 try { Speech.Stop(); } catch { }
@@ -633,34 +693,44 @@ namespace ManosabaA11y
                 return;
             }
 
-            // —— 配音闸门：这一行有游戏配音时不自动朗读（否则语音和 TTS 会叠在一起互相盖住）
-            bool voiced = VoiceLineIds.Has(lineKey);
+            // —— 配音闸门：这一行有游戏配音时不自动朗读（否则语音和 TTS 会叠在一起互相盖住）。
+            //    voice==Voiced 是消息级逐 part 查出来的权威判定；
+            //    lineKey 兜底只为兼容旧调用点。
+            bool voiced = voice == VoiceState.Voiced
+                          || (!string.IsNullOrEmpty(lineKey) && VoiceLineIds.Has(lineKey));
             if (voiced)
             {
                 try { Speech.Stop(); } catch { }   // 上一句 TTS 还没念完时，别盖住这句语音
                 bool announceName = withName
-                                    && (Plugin.CfgAnnounceOnVoiced == null || Plugin.CfgAnnounceOnVoiced.Value);
+                                    && (Plugin.CfgAnnounceOnVoiced != null && Plugin.CfgAnnounceOnVoiced.Value);
                 if (announceName)
                 {
                     try { Repeat.Note(speaker); Repeat.Say(speaker, false); } catch { }
                 }
                 if (Plugin.CfgDiagLog != null && Plugin.CfgDiagLog.Value)
                 {
+                    string buffered = "";
+                    try { buffered = LastLine; } catch { }
                     A11yHost.Diag("Reader.voiced[" + src + "] id=" + lineKey + " => 有配音，跳过正文"
-                                  + (announceName ? "（只报名字）" : ""));
+                                  + (announceName ? "（只报名字）" : "")
+                                  + " 重读缓冲=" + buffered);
                 }
                 return;
             }
 
-            // 无配音（或拿不到 id）：按配置决定念不念
-            bool unknown = string.IsNullOrEmpty(lineKey);
-            bool wantRead = Plugin.CfgReadUnvoiced == null || Plugin.CfgReadUnvoiced.Value;
-            if (unknown && Plugin.CfgSpeakWhenUnknown != null) wantRead = Plugin.CfgSpeakWhenUnknown.Value;
+            // 无配音：按配置念；Unknown（拿不到行 id）默认也不念，避免把有配音的剧情误念。
+            bool wantRead;
+            if (voice == VoiceState.Unknown)
+                wantRead = Plugin.CfgSpeakWhenUnknown != null && Plugin.CfgSpeakWhenUnknown.Value;
+            else
+                wantRead = Plugin.CfgReadUnvoiced == null || Plugin.CfgReadUnvoiced.Value;
+
             if (!wantRead)
             {
                 if (Plugin.CfgDiagLog != null && Plugin.CfgDiagLog.Value)
                 {
-                    A11yHost.Diag("Reader.skip[" + src + "] id=" + lineKey + " => 配置为不朗读无配音剧情");
+                    A11yHost.Diag("Reader.skip[" + src + "] id=" + lineKey + " voice=" + voice
+                                  + " => 配置为不朗读无配音剧情");
                 }
                 return;
             }
@@ -672,6 +742,13 @@ namespace ManosabaA11y
 
             try { Repeat.Say(line); }
             catch (Exception e) { A11yHost.Diag("Reader.Repeat.Say: " + e.Message); }
+        }
+
+        /// <summary>`debate:set` / `debate:add` / `print:Debate` 都算辩论路径。</summary>
+        private static bool IsDebateSrc(string src)
+        {
+            return !string.IsNullOrEmpty(src)
+                   && src.IndexOf("debate", StringComparison.OrdinalIgnoreCase) >= 0;
         }
     }
 }

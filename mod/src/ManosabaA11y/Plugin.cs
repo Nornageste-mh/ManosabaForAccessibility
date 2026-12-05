@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -35,7 +35,7 @@ namespace ManosabaA11y
         /// 版本策略（0.0.0.1 起）：**克制**。只有「玩家能感知到的功能」或
         /// 「实机事故修复」才 +1 最后一段；文档、打包、内部重构不动版本号。
         /// </summary>
-        public const string Version = "0.1.0.0";
+        public const string Version = "0.1.1.0";
 
         public const string DisplayName = "魔法少女ノ魔女裁判 A11y Reader";
 
@@ -46,6 +46,8 @@ namespace ManosabaA11y
         /// <summary>有配音的行是否还报一次说话人名（文本交给游戏语音念）。</summary>
         internal static ConfigEntry<bool> CfgAnnounceOnVoiced;
         internal static ConfigEntry<bool> CfgSpeakWhenUnknown;
+        /// <summary>内部迁移标记：0 = 旧版“拿不到配音判定就念”的行为，2 = 新行为（默认不念）。</summary>
+        internal static ConfigEntry<int> CfgVoiceGateVersion;
         internal static ConfigEntry<bool> CfgSpeakName;
         internal static ConfigEntry<bool> CfgReadChoices;
         internal static ConfigEntry<bool> CfgChoiceHotkeys;
@@ -219,6 +221,8 @@ namespace ManosabaA11y
         /// </summary>
         internal static bool SpecDown(string spec)
         {
+            // 配置里允许写玩家看得懂的「0」；平台层键名是 Alpha0。
+            if (string.Equals(spec, "0", StringComparison.Ordinal)) spec = "Alpha0";
             if (Hotkey.Down(spec)) return true;
 
             try
@@ -261,15 +265,15 @@ namespace ManosabaA11y
             A11yHost.GameGroupPriority = UiNav.GameGroupPriority;
             A11yHost.GameTextIsNoise = UiNav.GameTextIsNoise;
 
-            // 每帧一次：界面导航 + 选项面板。
+            // 每帧一次：选项面板 + 游戏自己的焦点层。
             // 逐作逻辑一律 try/catch 隔离，一个子系统的异常不能让整帧瘫痪。
+            // 旧 UiNav 模式已停用（Framework 第 0 条纪律：不新增模式/热键/并行焦点）；
+            // CfgMenuNav 仅为旧配置兼容保留，不再驱动任何逻辑。
             A11yHost.TickUiNav = () =>
             {
-                if (CfgMenuNav == null || CfgMenuNav.Value)
-                {
-                    try { UiNav.Update(); } catch (Exception e) { A11yHost.Diag("UiNav: " + e.Message); }
-                }
                 try { Choices.Update(); } catch (Exception e) { A11yHost.Diag("Choices: " + e.Message); }
+                // 游戏自己的焦点层补线：无模式、无热键，只给当前可见 UI 补 Navigation/初始选中。
+                try { A11yFocus.Tick(); } catch (Exception e) { A11yHost.Diag("A11yFocus: " + e.Message); }
             };
 
             // 键盘读取兜底 —— 本作**必须开**，理由（实机取证 probe\logs\run31-ui-probe.txt）：
@@ -459,6 +463,14 @@ namespace ManosabaA11y
                 Patches.ApplyLoadingUi(_harmony);
                 // 审判 HUD（倒计时 / HP）与提交静音：这三类信息导航扫不到，只能靠补丁。
                 Patches.ApplyTrialHud(_harmony);
+                // 左右键锁在滑条上：补游戏自己的 Slider.OnMove，而不是合成输入。
+                _harmony.PatchAll(typeof(SliderOnMovePatch));
+                // 非滑条控件的左右键一律吞掉（Toggle/Dropdown 自带的左右改值会破坏
+                // 「上下只导航、左右只调滑条」这条交互约束）。
+                _harmony.PatchAll(typeof(SelectableOnMovePatch));
+                _harmony.PatchAll(typeof(EventSystemSelectOnePatch));
+                _harmony.PatchAll(typeof(EventSystemSelectTwoPatch));
+                _harmony.PatchAll(typeof(UiVisibilityChangedPatch));
 
                 // 把已挂补丁数打进日志：漏挂是静默故障，必须能一眼看出来。
                 int patched = 0;
@@ -602,14 +614,17 @@ namespace ManosabaA11y
             CfgAnnounceOnVoiced = Config.Bind("朗读", "有配音时也报说话人", false,
                 "默认关闭：有配音的行完全安静，只留游戏语音（玩家要文本按 Backspace 重读）。\n" +
                 "打开 = 有配音的行仍念一遍说话人名字。");
-            CfgSpeakWhenUnknown = Config.Bind("朗读", "无法判定时也朗读", true,
-                "拿不到「这行有没有配音」的判断时，宁可多念一遍也不要漏。");
+            CfgSpeakWhenUnknown = Config.Bind("朗读", "无法判定时也朗读", false,
+                "拿不到「这行有没有配音」的判断时，默认不朗读——宁可漏念，也不要把有配音的剧情念出来。\n" +
+                "只有明确查到「这行没有配音」的文本才会按「朗读无配音剧情」处理。");
+            CfgVoiceGateVersion = Config.Bind("朗读", "语音闸门版本（内部）", 0,
+                "内部迁移标记，请勿修改。旧配置升级时会把「无法判定时也朗读」重置为关闭一次。");
             CfgSpeakName = Config.Bind("朗读", "朗读时带上说话人", true,
                 "念成「爱丽丝：……」。");
             CfgReadChoices = Config.Bind("朗读", "朗读选项", true,
                 "选项面板出现时把每条选项念出来。");
-            CfgChoiceHotkeys = Config.Bind("朗读", "数字键选择选项", true,
-                "按 1-9 直接选对应选项。");
+            CfgChoiceHotkeys = Config.Bind("朗读", "数字键选择选项（旧）", false,
+                "按 1-9 直接选对应选项。默认关闭：菜单应只用方向键+回车，数字键是违反 Framework X7 的旧路径。");
             CfgSilenceKey = Config.Bind("朗读", "沉默按键", "0",
                 "按一下立刻停止朗读（不改变游戏状态）。");
             // 默认 `=`：Backspace 会和本作自带的“返回上一句”键冲突（玩家实测），
@@ -627,8 +642,9 @@ namespace ManosabaA11y
                 "加载时念一句「正在加载。」——读屏玩家在加载期没有任何线索，容易以为卡死。\n" +
                 "本作实测有明显的黑屏加载段（点新游戏后），所以默认开。");
 
-            CfgMenuNav = Config.Bind("界面导航", "菜单键盘导航", true,
-                "进入界面导航后，用方向键在可交互控件间移动并朗读，回车激活。");
+            CfgMenuNav = Config.Bind("界面导航", "菜单键盘导航（旧模式，默认关闭）", false,
+                "旧版的「Alt+Shift+F1 进入导航模式」已停用：它违反 Framework 第 0 条纪律（补丁专属模式/并行焦点）。\n" +
+                "保留此开关只为兼容旧配置；新交互应直接使用游戏自己的焦点与方向键。");
             CfgNavKey = Config.Bind("界面导航", "导航开关键", "Alt+Shift+F1",
                 "进入/退出界面导航的快捷键（组合键写法，例如 Ctrl+Alt+G）。\n" +
                 "★ 默认不是 Tab：本作标题画面会把 Tab 吃掉（主界面出现前按 Tab 有反应、\n" +
@@ -749,19 +765,11 @@ namespace ManosabaA11y
                 }
             }
 
-            // 旧 cfg 迁移：只做“一定知道用户意图”的两件事。
-            // 1) 沉默按键旧默认值 "0" 不是合法键名（Hotkey.cs 拒绝纯数字），
-            //    它本来就从来没生效过 → 视为“未设置”写回空串。
-            // 2) 退出确认对象名旧默认写的是 TODO 占位符（run41 之前的模板）。
+            // 旧 cfg 迁移：只做“一定知道用户意图”的事。
             try
             {
-                if (CfgSilenceKey != null && (CfgSilenceKey.Value ?? "").Trim() == "0")
-                {
-                    CfgSilenceKey.Value = "";
-                    L.LogInfo("[a11y] cfg 迁移：沉默按键\"0\" -> \"（留空 = 停用）");
-                }
-                // 3) 重读键旧默认 Backspace 与游戏自带键冲突（0.0.0.11 改为 `=`）。
-                //    只迁移“完全等于旧默认值”的情形，不碰玩家自己改过的键。
+                // 重读键旧默认 Backspace 与游戏自带键冲突（0.0.0.11 改为 `=`）。
+                // 只迁移“完全等于旧默认值”的情形，不碰玩家自己改过的键。
                 if (CfgRepeatKey != null && string.Equals((CfgRepeatKey.Value ?? "").Trim(), "Backspace", StringComparison.OrdinalIgnoreCase))
                 {
                     CfgRepeatKey.Value = "=";
@@ -774,6 +782,48 @@ namespace ManosabaA11y
                 }
             }
             catch (Exception e) { A11yHost.Diag("cfg 迁移: " + e.Message); }
+
+            // 配音闸门迁移（0.1.1.0）：旧版「无法判定时也朗读」默认 true，会把有配音但没拿到行 id
+            // 的剧情念出来。升级到新默认时强制重置一次，并记录版本；之后尊重玩家手改。
+            try
+            {
+                if (CfgVoiceGateVersion != null && CfgVoiceGateVersion.Value < 2)
+                {
+                    if (CfgSpeakWhenUnknown != null) CfgSpeakWhenUnknown.Value = false;
+                    CfgVoiceGateVersion.Value = 2;
+                    Config.Save();
+                    L.LogInfo("[a11y] cfg 迁移：配音闸门 -> 无法判定时默认不朗读");
+                }
+                // 0.1.1.0 的沉默键默认从空改成 "0"；旧 cfg 里被写成空串的，补一次默认值。
+                // 之后玩家若仍想清空，版本号已到 3，不会再覆盖。
+                if (CfgVoiceGateVersion != null && CfgVoiceGateVersion.Value < 3)
+                {
+                    if (CfgSilenceKey != null && string.IsNullOrEmpty(CfgSilenceKey.Value))
+                    {
+                        CfgSilenceKey.Value = "0";
+                        L.LogInfo("[a11y] cfg 迁移：沉默按键空值 -> 0");
+                    }
+                    CfgVoiceGateVersion.Value = 3;
+                    Config.Save();
+                }
+                // v4：旧默认「有配音时也报说话人=true」会把角色名念出来；一次性关掉。
+                if (CfgVoiceGateVersion != null && CfgVoiceGateVersion.Value < 4)
+                {
+                    if (CfgAnnounceOnVoiced != null) CfgAnnounceOnVoiced.Value = false;
+                    CfgVoiceGateVersion.Value = 4;
+                    Config.Save();
+                    L.LogInfo("[a11y] cfg 迁移：有配音时也不报说话人（含角色名静默）");
+                }
+                // v5：数字键直选违反 Framework X7（让玩家背编号）；旧默认 true，一次性关掉。
+                if (CfgVoiceGateVersion != null && CfgVoiceGateVersion.Value < 5)
+                {
+                    if (CfgChoiceHotkeys != null) CfgChoiceHotkeys.Value = false;
+                    CfgVoiceGateVersion.Value = 5;
+                    Config.Save();
+                    L.LogInfo("[a11y] cfg 迁移：数字键直选默认关闭（改走方向键+回车）");
+                }
+            }
+            catch (Exception e) { A11yHost.Diag("cfg 配音闸门迁移: " + e.Message); }
 
             // 无人值守实机测试开关：只有环境变量 MANOSABA_A11Y_TEST=1 时强制打开诊断日志，
             // 让自动化脚本能从 LogOutput.log 里核对「哪一句被念了 / 哪条补丁没接上」。
@@ -839,6 +889,8 @@ namespace ManosabaA11y
     {
         private bool _speechInited;
         private int _ticks;
+        /// <summary>上一帧所在的剧本路径；变化即视为新场景/新读档，清空台词缓冲。</summary>
+        private string _lastScriptPath = "";
         private bool _lowPerfApplied;
 
         public void Update()
@@ -924,6 +976,23 @@ namespace ManosabaA11y
             try { if (A11yHost.TickUiNav != null) A11yHost.TickUiNav(); }
             catch (Exception e) { A11yHost.Diag("Tick: " + e.Message); }
             PerfProbe.EndCost("uinav");
+
+            // 场景/剧本切换时清空“上一句”缓冲，避免标题或读档后按重读键念到上一场戏。
+            try
+            {
+                if (Naninovel.Engine.Initialized)
+                {
+                    Naninovel.IScriptPlayer sp = Naninovel.Engine.GetService<Naninovel.IScriptPlayer>();
+                    string cur = (sp != null && sp.PlayedScript != null) ? (sp.PlayedScript.Path ?? "") : "";
+                    if (!string.Equals(cur, _lastScriptPath, StringComparison.Ordinal))
+                    {
+                        _lastScriptPath = cur;
+                        Reader.Reset();
+                        A11yHost.Diag("Reader.Reset: 剧本切换 -> [" + cur + "]");
+                    }
+                }
+            }
+            catch (Exception e) { A11yHost.Diag("Reader.Reset.scene: " + e.Message); }
 
             // 剧情文本朗读队列（消息级钩子只登记，这里到点统一念，避免一句念两遍）
             PerfProbe.BeginCost("reader");
@@ -1253,6 +1322,16 @@ namespace ManosabaA11y
             {
                 _jumpPathRead = true;
                 _jumpPath = Environment.GetEnvironmentVariable("MANOSABA_A11Y_JUMP");
+                Plugin.L.LogInfo("[a11y] JUMP env 探针=" + (_jumpPath ?? "<null>"));
+                // 本作由启动器转交 Steam 时不会继承自定义环境变量；开发机可用游戏根目录的
+                // a11y_jump.txt 代替环境变量（内容为脚本路径，或 "脚本路径|行号"）。
+                try
+                {
+                    string jumpFile = System.IO.Path.Combine(Paths.GameRootPath, "a11y_jump.txt");
+                    if (string.IsNullOrEmpty(_jumpPath) && System.IO.File.Exists(jumpFile))
+                        _jumpPath = System.IO.File.ReadAllText(jumpFile).Trim();
+                }
+                catch (Exception e) { Plugin.L.LogWarning("[a11y] 读取 a11y_jump.txt 失败: " + e.Message); }
                 // MANOSABA_A11Y_JUMP_LINE="<scriptPath>|<lineIndex>"：跳到剧本的**指定行**。
                 // 为什么需要它：`LoadAndPlay` 只把脚本装进播放列表，遇到 `@choiceEvidence`
                 // 这种要等玩家操作的命令就走不到（试过调 UI 方法、单独执行 Command 都不行）。

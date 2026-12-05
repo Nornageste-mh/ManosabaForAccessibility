@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.IO;
 using System.Text.RegularExpressions;
 using UnityEngine;
 
@@ -26,11 +27,13 @@ namespace ManosabaA11y
         private static int _fail;
         private static int _frames;
         private static bool _done;
+        private static bool _triggerChecked;
+        private static bool _triggered;
 
         internal static void Tick()
         {
             if (_done) return;
-            if (Environment.GetEnvironmentVariable("MANOSABA_A11Y_SELFTEST") != "1") return;
+            if (!Triggered()) return;
 
             // 等 30 帧：日志系统与 interop 都就绪（实测第 1 帧读静态字段偶发 NRE）。
             if (++_frames < 30) return;
@@ -41,6 +44,29 @@ namespace ManosabaA11y
                 Fail("selftest.异常", "自测本身崩了: " + e.GetType().Name + ": " + e.Message);
                 Summary();
             }
+        }
+
+        /// <summary>
+        /// 环境变量在本作里会被启动器/Steam 清掉（实机验证），所以补一个游戏根目录文件开关：
+        /// 放一个空的 `a11y_selftest.txt` 就等同于 `MANOSABA_A11Y_SELFTEST=1`。
+        /// 文件只用于测试，交付包不要带。
+        /// </summary>
+        private static bool Triggered()
+        {
+            if (Environment.GetEnvironmentVariable("MANOSABA_A11Y_SELFTEST") == "1") return true;
+            if (_triggerChecked) return _triggered;
+            _triggerChecked = true;
+            try
+            {
+                string file = Path.Combine(BepInEx.Paths.GameRootPath, "a11y_selftest.txt");
+                if (File.Exists(file))
+                {
+                    Plugin.L.LogInfo("[a11y] SELFTEST 由文件触发: " + file);
+                    _triggered = true;
+                }
+            }
+            catch (Exception e) { A11yHost.Diag("SelfTest 文件开关: " + e.Message); }
+            return _triggered;
         }
 
         private static void Pass(string name)
@@ -324,11 +350,21 @@ namespace ManosabaA11y
             Check("wiring.navToggle", A11yHost.NavTogglePressed != null);
 
             // ---- 配置默认值必须合法（审计 F：沉默按键原默认 "0" 是不合法键名）----
-            Check("config.沉默按键留空或合法",
-                  string.IsNullOrEmpty(Plugin.CfgSilenceKey == null ? "" : Plugin.CfgSilenceKey.Value));
+            // 0 是玩家可读写法，SpecDown 会归一成 Alpha0；空串表示停用该键。
+            string silence = Plugin.CfgSilenceKey == null ? "" : (Plugin.CfgSilenceKey.Value ?? "");
+            bool silenceOk = string.IsNullOrEmpty(silence) || silence == "0";
+            if (!silenceOk)
+            {
+                Hotkey.Spec s; string why;
+                silenceOk = Hotkey.Parse(silence, out s, out why);
+            }
+            Check("config.沉默按键留空或合法", silenceOk, silence);
+            // 旧交互层的退出确认对象名；无模式焦点层不再依赖它。空=停用，或必须是实机取证的 Button_Exit。
             string quitNames = Plugin.CfgQuitNames == null ? "" : (Plugin.CfgQuitNames.Value ?? "");
             Check("config.退出确认默认已取证对象名",
-                  quitNames.IndexOf("Button_Exit", StringComparison.OrdinalIgnoreCase) >= 0, quitNames);
+                  string.IsNullOrEmpty(quitNames)
+                  || quitNames.IndexOf("Button_Exit", StringComparison.OrdinalIgnoreCase) >= 0,
+                  quitNames);
         }
 
         private static void Summary()

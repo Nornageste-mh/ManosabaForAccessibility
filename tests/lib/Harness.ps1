@@ -1,4 +1,4 @@
-﻿# Harness.ps1 —— 自动化测试套件的公共设施（启动游戏、驱动输入、读日志、断言、出报告）
+# Harness.ps1 —— 自动化测试套件的公共设施（启动游戏、驱动输入、读日志、断言、出报告）
 #
 # 约定：
 #   * 每个用例都是独立进程生命周期（启动 → 操作 → 断言 → 杀进程），失败不污染下一个用例。
@@ -10,7 +10,11 @@
 
 $ErrorActionPreference = 'Continue'
 
-$script:GameDir   = 'D:\Steam\steamapps\common\manosaba_game'
+# 游戏目录：优先环境变量，其次本机已安装的 F: 路径，最后旧的 D: 默认值。
+# 之前写死 D: 会让整份套件在 F: 机器上 0 秒失败（2026-12-05 实测）。
+$script:GameDir = if ($env:MANOSABA_GAME_DIR) { $env:MANOSABA_GAME_DIR }
+                  elseif (Test-Path 'F:\Steam\steamapps\common\manosaba_game\manosaba.exe') { 'F:\Steam\steamapps\common\manosaba_game' }
+                  else { 'D:\Steam\steamapps\common\manosaba_game' }
 # Harness.ps1 位于 tests\lib\ → 上三级才是仓库根（lib → tests → 仓库根）
 $script:RepoDir   = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
 $script:LogPath   = Join-Path $GameDir 'BepInEx\LogOutput.log'
@@ -33,6 +37,7 @@ public class W32 {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -125,14 +130,35 @@ function Start-Game {
     Invoke-Deploy
     Remove-Item $script:LogPath -Force -ErrorAction SilentlyContinue
 
+    # 本作启动器会清掉环境变量（MANOSABA_A11Y_SELFTEST 实测到不了插件），
+    # 所以单元自测改用游戏根目录文件开关；Stop-Game 负责删除，避免污染后续用例。
+    $script:SelfTestTrigger = $null
+    if ($Env.ContainsKey('MANOSABA_A11Y_SELFTEST') -and $Env['MANOSABA_A11Y_SELFTEST'] -eq '1') {
+        $script:SelfTestTrigger = Join-Path $script:GameDir 'a11y_selftest.txt'
+        New-Item -ItemType File -Path $script:SelfTestTrigger -Force | Out-Null
+    }
+
     foreach ($k in $Env.Keys) { Set-Item -Path "Env:$k" -Value $Env[$k] }
     $exe = Join-Path $script:GameDir 'manosaba.exe'
     $p = Start-Process $exe -WorkingDirectory $script:GameDir -PassThru
     if ($ReadySeconds -gt 0) { Start-Sleep -Seconds $ReadySeconds }
 
+    # 本机首次启动 + IL2CPP 初始化常 60–110 秒，30 秒窗口会假失败。
+    # 给 120 秒；先按 PID 找非控制台顶层窗口，找不到再退回 MainWindowHandle。
+    # 本机 Start-Process 返回的是启动器 PID，真正带窗口的是它拉起的 manosaba 子进程，
+    # 所以不能只按 $p.Id 找；每轮扫描所有 manosaba 进程。
     $hwnd = [IntPtr]::Zero
-    for ($i = 0; $i -lt 60; $i++) {
-        $hwnd = [TestHarness.W32]::FindGameWindow($p.Id)
+    for ($i = 0; $i -lt 240; $i++) {
+        $candidates = @($p) + @(Get-Process manosaba -ErrorAction SilentlyContinue)
+        foreach ($cand in $candidates) {
+            if ($cand -eq $null) { continue }
+            $hwnd = [TestHarness.W32]::FindGameWindow($cand.Id)
+            if ($hwnd -ne [IntPtr]::Zero) { break }
+            try {
+                $cand.Refresh()
+                if ($cand.MainWindowHandle -ne [IntPtr]::Zero) { $hwnd = $cand.MainWindowHandle; break }
+            } catch { }
+        }
         if ($hwnd -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 500
     }
@@ -142,6 +168,10 @@ function Start-Game {
 function Stop-Game {
     param($Game)
     try { if ($Game -and $Game.Process -and -not $Game.Process.HasExited) { $Game.Process.Kill() } } catch { }
+    if ($script:SelfTestTrigger -and (Test-Path $script:SelfTestTrigger)) {
+        Remove-Item $script:SelfTestTrigger -Force -ErrorAction SilentlyContinue
+    }
+    $script:SelfTestTrigger = $null
     Start-Sleep -Milliseconds 800
 }
 
@@ -212,9 +242,12 @@ function Send-Key([IntPtr]$h, [byte]$vk, [int]$HoldMs = 420, [byte[]]$ExtraDown 
     #   KEYEVENTF_EXTENDEDKEY(0x0001)；给 Backspace 也带会让 GetAsyncKeyState 读不到（0x08 实测）。
     $downFlags = if ($Extended) { 0x0001 } else { 0x0000 }
     $upFlags = $downFlags -bor 0x0002
-    [TestHarness.W32]::keybd_event($vk, 0, $downFlags, [UIntPtr]::Zero)
+    # 本作只启用新 Input System；scan=0 的方向键进不了 Keyboard.current（run-choice-nav 实测），
+    # 必须带真实扫描码。MapVirtualKey 对扩展键同样返回 0x50/0x48 等，和手写一致。
+    $scan = [byte]([TestHarness.W32]::MapVirtualKey([uint32]$vk, 0) -band 0xFF)
+    [TestHarness.W32]::keybd_event($vk, $scan, $downFlags, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds $HoldMs
-    [TestHarness.W32]::keybd_event($vk, 0, $upFlags, [UIntPtr]::Zero)
+    [TestHarness.W32]::keybd_event($vk, $scan, $upFlags, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 120
     foreach ($m in $ExtraDown) { [TestHarness.W32]::keybd_event($m, 0, 0x0003, [UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 250

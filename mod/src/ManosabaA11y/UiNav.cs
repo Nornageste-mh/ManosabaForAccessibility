@@ -1501,6 +1501,12 @@ namespace ManosabaA11y
             return Mathf.RoundToInt(sl.value) + " / " + Mathf.RoundToInt(sl.maxValue);
         }
 
+        /// <summary>逐作焦点层复用同一套标签/角色/状态描述，避免两套朗读文案。</summary>
+        internal static string DescribeForFocus(Selectable s)
+        {
+            try { return TextProc.Clean(Describe(s)); } catch { return ""; }
+        }
+
         private static string Describe(Selectable s)
         {
             var sb = new StringBuilder();

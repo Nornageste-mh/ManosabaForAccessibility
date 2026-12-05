@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -90,7 +90,6 @@ namespace ManosabaA11y
                     _choiceDiagAt = Time.unscaledTime + 2f;
                     Repeat.Say(SafeKind(a));
                     ClickArea(a);
-                    ClickByInput(a);
                     return;
                 }
             }
@@ -637,17 +636,16 @@ namespace ManosabaA11y
             try
             {
                 Repeat.Say(e.Name);          // 选前复述，确认选的是哪个地点
-                // ★ 只派发**一次**。原来是「先合成派发、再真实注入」两次点击，
-                //   run117/run118 实测出现「选食堂却走了医务室」——第一次点击已经
-                //   让游戏选了一个地点，第二次又碰到了另一个。真正能让
-                //   OnChoiceMapAreaAsync 返回的只有真实输入注入，所以优先用它。
-                bool ok = e.Area != null && ClickByInput(e.Area);
-                if (!ok)
+                // 只调用游戏自己的选中/点击事件，不合成鼠标坐标。MapAreaFocusButton 的
+                // pointerClick / onClick 就是游戏给真实指针走的入口；它若返回 false，
+                // 再退到外层 Button.onClick，仍不伪造输入。
+                bool ok = e.Area != null && ClickArea(e.Area);
+                if (!ok && e.Button != null && e.Button.onClick != null)
                 {
-                    ok = e.Area != null ? ClickArea(e.Area) : false;
-                    if (!ok) e.Button.onClick.Invoke();
+                    e.Button.onClick.Invoke();
+                    ok = true;
                 }
-                A11yHost.Diag("MAPCHOICE 点击派发 方式=" + (ok ? "真实注入" : "合成")
+                A11yHost.Diag("MAPCHOICE 点击派发 方式=" + (ok ? "游戏事件" : "失败")
                               + " kind=" + (e.Area == null ? "?" : SafeKind(e.Area)));
             }
             catch (Exception ex)
@@ -655,39 +653,6 @@ namespace ManosabaA11y
                 A11yHost.Diag("MapChoice.Activate: " + ex.Message);
                 Repeat.Say("选择失败。");
             }
-        }
-
-        /// <summary>把地点按钮换算成屏幕坐标，通过 InputSystem 事件队列做一次真实点击。</summary>
-        private static bool ClickByInput(WitchTrials.Views.MapArea a)
-        {
-            if (a == null) return false;
-            try
-            {
-                WitchTrials.Views.MapAreaFocusButton fb = a._focusButton;
-                if (fb == null) return false;
-                UnityEngine.RectTransform rt = fb.transform.TryCast<UnityEngine.RectTransform>();
-                if (rt == null) { A11yHost.Diag("MAPCHOICE 注入点击：拿不到 RectTransform"); return false; }
-                UnityEngine.Canvas canvas = fb.GetComponentInParent<UnityEngine.Canvas>();
-                UnityEngine.Camera cam = null;
-                if (canvas != null && canvas.renderMode != UnityEngine.RenderMode.ScreenSpaceOverlay)
-                    cam = canvas.worldCamera;
-                UnityEngine.Vector2 sp = UnityEngine.RectTransformUtility.WorldToScreenPoint(cam, rt.position);
-                // 坐标越界（屏幕外 / 负数）就不点：本作地图按钮挂在 WorldSpace 画布，
-                // 拿不到相机时会算出负坐标（实测 screen=-7,-2），那样点击落在窗外。
-                float sw = UnityEngine.Screen.width, sh = UnityEngine.Screen.height;
-                if (sp.x < 0 || sp.y < 0 || sp.x > sw || sp.y > sh)
-                {
-                    A11yHost.Diag("MAPCHOICE 注入点击越界，放弃: screen="
-                                  + sp.x.ToString("0") + "," + sp.y.ToString("0") + " 屏幕=" + sw + "x" + sh);
-                    return false;
-                }
-                InputInject.Click(sp.x, sp.y, 0.16f);
-                A11yHost.Diag("MAPCHOICE 注入点击 kind=" + SafeKind(a) + " screen="
-                              + sp.x.ToString("0") + "," + sp.y.ToString("0")
-                              + " canvas=" + (canvas == null ? "?" : canvas.renderMode.ToString()));
-                return true;
-            }
-            catch (Exception e) { A11yHost.Diag("MapChoice.ClickByInput: " + e.Message); return false; }
         }
 
         /// <summary>
@@ -711,17 +676,23 @@ namespace ManosabaA11y
                         var ped = new UnityEngine.EventSystems.PointerEventData(es);
                         ped.button = UnityEngine.EventSystems.PointerEventData.InputButton.Left;
                         ped.clickCount = 1;
-                        UnityEngine.EventSystems.ExecuteEvents.Execute(
+                        dispatched = UnityEngine.EventSystems.ExecuteEvents.Execute(
                             fb.gameObject, ped,
                             UnityEngine.EventSystems.ExecuteEvents.pointerClickHandler);
-                        dispatched = true;
                     }
                 }
                 catch (Exception e) { A11yHost.Diag("MapChoice.ClickArea 指针事件失败: " + e.Message); }
             }
-            // onClick 再补一次：游戏的子类可能只在 onClick 上挂着业务
-            try { if (fb != null) { fb.onClick.Invoke(); dispatched = true; } }
-            catch (Exception e) { A11yHost.Diag("MapChoice.ClickArea onClick 失败: " + e.Message); }
+            // 只有 pointerClick 没有任何接收者时才补 onClick。Button.OnPointerClick 本身
+            // 就会调 onClick；两个都无条件调用会把同一个地点选两次（审计 P0）。
+            if (!dispatched)
+            {
+                try
+                {
+                    if (fb != null && fb.onClick != null) { fb.onClick.Invoke(); dispatched = true; }
+                }
+                catch (Exception e) { A11yHost.Diag("MapChoice.ClickArea onClick 失败: " + e.Message); }
+            }
             return dispatched;
         }
 

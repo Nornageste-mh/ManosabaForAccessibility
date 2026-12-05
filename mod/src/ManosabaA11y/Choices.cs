@@ -1,7 +1,9 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace ManosabaA11y
@@ -170,6 +172,46 @@ namespace ManosabaA11y
             }
         }
 
+        /// <summary>
+        /// 选项面板打开后，游戏会在玩家按方向键后把焦点拉回第一项（实机 run-choice-nav 取证：
+        /// Down 已到第二项，同一帧又被 SetSelectedGameObject 拉回第一项）。
+        /// 只在“没有上下键按下”时拦这种自动回拉；玩家自己按 Up/Down 不拦。
+        /// </summary>
+        internal static bool BlockChoiceRevert(GameObject selected)
+        {
+            try
+            {
+                if (selected == null || _buttons.Count < 2) return false;
+                int si = -1;
+                for (int i = 0; i < _buttons.Count; i++)
+                {
+                    if (_buttons[i] != null && _buttons[i].gameObject == selected) { si = i; break; }
+                }
+                if (si < 0) return false;
+
+                EventSystem es = EventSystem.current;
+                GameObject cur = es == null ? null : es.currentSelectedGameObject;
+                if (cur == null || cur == selected) return false;
+                int ci = -1;
+                for (int i = 0; i < _buttons.Count; i++)
+                {
+                    if (_buttons[i] != null && _buttons[i].gameObject == cur) { ci = i; break; }
+                }
+                if (ci < 0) return false;
+
+                // 只拦“与按键方向相反”的自动回拉：
+                //   Down 已从 0 走到 1，游戏却把选中改回 0 → 拦；
+                //   玩家自己按 Up（1→0）或 Down（0→1）→ 放行。
+                Keyboard kb = Keyboard.current;
+                if (kb != null && kb.upArrowKey.isPressed && si < ci) return false;
+                if (kb != null && kb.downArrowKey.isPressed && si > ci) return false;
+
+                A11yHost.Diag("Choices: 阻止自动回拉 " + ci + " -> " + si + " (" + selected.name + ")");
+                return true;
+            }
+            catch { return false; }
+        }
+
         internal static void Update()
         {
             Naninovel.UI.ChoiceHandlerPanel panel = Panel();
@@ -220,6 +262,7 @@ namespace ManosabaA11y
                     for (int i = 0; i < _labels.Count; i++)
                         sb.Append("选项 ").Append(i + 1).Append("：").Append(_labels[i]).Append("。");
                     if (hotkeys) sb.Append("按数字键选择。");
+                    else sb.Append("用方向键选择，按回车确认。");
                     announcement = sb.ToString();
 
                     Repeat.Say(announcement);   // Note + Speak，退格能重读整组选项
