@@ -67,6 +67,10 @@ namespace ManosabaA11y
 
         internal static void Tick()
         {
+            // 地图选点有自己的“地点焦点”（MapChoice._focus），方向键/回车由它处理；
+            // 此时 A11yFocus 不能再把回车提交给 Tab_Maps，也不能插播页签标签。
+            if (MapChoice.IsChoosing) return;
+
             // 按键边沿只在按下的那一帧有效，必须每帧读；资源扫描只在界面事件/失效时做。
             TrackSelection();
             if (_items.Count > 0)

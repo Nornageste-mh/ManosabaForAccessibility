@@ -58,6 +58,12 @@ namespace ManosabaA11y
             get { try { return _choiceMode; } catch { return false; } }
         }
 
+        /// <summary>地图选点正在接管方向键/回车；A11yFocus 此时不要再去提交 Tab_Maps。</summary>
+        internal static bool IsChoosing
+        {
+            get { try { return _choiceMode && _entries.Count > 0; } catch { return false; } }
+        }
+
         // 测试钩子（MANOSABA_A11Y_TEST_MAPCHOICE=1）：本机键盘注入被系统挡掉，
         // 所以用一条「选中第 1 个地点」的代码路径验收编号 → 按钮 → onClick 这段。
         private static bool _testDone;
@@ -73,6 +79,8 @@ namespace ManosabaA11y
         /// （用户 2026-10-31 选定：只翻名单，不动楼层，避免楼层切换把游戏的 await 挂断）。</summary>
         private const int PageSize = 9;
         private static int _page;
+        /// <summary>当前页内的焦点下标（0 基）。方向键只动它，回车才调用游戏自己的点击。</summary>
+        private static int _focus;
         /// <summary>测试钩子：直接按 AreaKind 点某个地点（不受「当前楼层」过滤影响）。</summary>
         internal static void TestPickKind(string kind)
         {
@@ -121,15 +129,42 @@ namespace ManosabaA11y
                 }
 
                 if (_entries.Count == 0) return;
-                if (!HotkeysEnabled()) return;
+
+                int firstOnPage = _page * PageSize;
+                int countOnPage = Math.Min(PageSize, _entries.Count - firstOnPage);
+                if (countOnPage <= 0) { _page = 0; firstOnPage = 0; countOnPage = Math.Min(PageSize, _entries.Count); }
+                if (_focus >= countOnPage) _focus = countOnPage - 1;
+                if (_focus < 0) _focus = 0;
+
+                // 方向键在「本次可去的地点」里移动，回车才真正选择。数字键只是旧版
+                // 兼容路径（默认关闭），播报不再让玩家背编号。
+                if (FocusGate.CanReadChoiceKeys())
+                {
+                    if (KeyEdge.Pressed(KeyCode.UpArrow))
+                    {
+                        _focus = (_focus - 1 + countOnPage) % countOnPage;
+                        AnnounceFocus(firstOnPage, countOnPage);
+                        return;
+                    }
+                    if (KeyEdge.Pressed(KeyCode.DownArrow))
+                    {
+                        _focus = (_focus + 1) % countOnPage;
+                        AnnounceFocus(firstOnPage, countOnPage);
+                        return;
+                    }
+                    if (KeyEdge.Pressed(KeyCode.Return) || KeyEdge.Pressed(KeyCode.KeypadEnter)
+                        || KeyEdge.Pressed(KeyCode.Space))
+                    {
+                        Activate(firstOnPage + _focus + 1);
+                        return;
+                    }
+                }
 
                 int pick = 0;
-                int firstOnPage = _page * PageSize;
                 for (int i = 1; i <= PageSize && firstOnPage + i <= _entries.Count; i++)
                 {
-                    // 走 KeyEdge 而不是裸 Input：本作只启用新 Input System（run31 取证），
-                    // KeyEdge 在旧 API 抛异常时会退回 Win32 全局读取。
-                    if (FocusGate.CanReadChoiceKeys()
+                    // 数字键是旧的兼容路径，默认 CfgChoiceHotkeys=false，不会生效。
+                    if (HotkeysEnabled() && FocusGate.CanReadChoiceKeys()
                         && (KeyEdge.Pressed(KeyCode.Alpha0 + i) || KeyEdge.Pressed(KeyCode.Keypad0 + i)))
                     {
                         pick = i;
@@ -207,6 +242,7 @@ namespace ManosabaA11y
             _entries.Clear();
             _announcedKey = "";
             _page = 0;
+            _focus = 0;
             _scope = null;
             _root = null;
             _visibleFloor = null;
@@ -229,6 +265,7 @@ namespace ManosabaA11y
 
             WitchTrials.Views.MapArea[] areas = scope.GetComponentsInChildren<WitchTrials.Views.MapArea>(true);
             if (areas == null) return;
+            HashSet<string> seen = new HashSet<string>();
 
             // ---- 游戏自己的「本次允许去的地点」 ----
             // MapPage.InitializeAreas(restrictions) 会把结果填进 `_displayableAreas`，
@@ -291,6 +328,11 @@ namespace ManosabaA11y
                     }
                 }
                 catch (Exception e) { restr = "err:" + e.Message; _allowedKinds = null; }
+                // 实机：@choiceMapArea 已经给出 8 个允许地点，但 MapPage._displayableAreas
+                // 仍是 0（InitializeAreas 没有按预期填）；此时不能因为 dispLen=0 就把
+                // 整个地图判成“浏览态”。限制名单本身就是游戏自己的选择状态。
+                if (!_choiceMode && _allowedKinds != null && _allowedKinds.Count > 0)
+                    _choiceMode = true;
                 try
                 {
                     WitchTrials.Views.WitchBookUi ui = scope.GetComponentInChildren<WitchTrials.Views.WitchBookUi>(true);
@@ -419,6 +461,8 @@ namespace ManosabaA11y
                 }
 
                 if (!live) continue;
+                string dedupe = SafeKind(a) + "|" + name + "|" + FloorLabelOf(a.transform);
+                if (!seen.Add(dedupe)) continue;
                 Entry e = new Entry();
                 e.Area = a;
                 e.Name = name;
@@ -568,6 +612,7 @@ namespace ManosabaA11y
             int pages = (_entries.Count + PageSize - 1) / PageSize;
             if (pages <= 1) return;
             _page = (_page + dir + pages) % pages;
+            _focus = 0;
             _announcedKey = "";          // 强制重新播报新一页
             A11yHost.Diag("MAPCHOICE 翻页 -> 第 " + (_page + 1) + " 页 / 共 " + pages + " 页");
         }
@@ -612,12 +657,28 @@ namespace ManosabaA11y
             bool hasRestriction = _allowedKinds != null && _allowedKinds.Count > 0;
             if (pages > 1) sb.Append("PageUp 或 PageDown 翻页。");
             else if (!hasRestriction && HasOtherFloors()) sb.Append("其它楼层按 PageUp 或 PageDown 切换。");
-            sb.Append("按数字键选择。");
+            sb.Append("用上下方向键选择，按回车确认。");
+            if (_focus >= 0 && from + _focus < _entries.Count && from + _focus < from + PageSize)
+                sb.Append("当前：").Append(_entries[from + _focus].Name).Append("。");
             string line = sb.ToString();
 
             A11yHost.Diag("MAPCHOICE 播报 " + _entries.Count + " 个地点 => " + line);
             Repeat.Say(line, true);
             Reader.Remember(line);      // 选项类内容都进剧情重读缓冲（Backspace 可重听）
+        }
+
+        /// <summary>方向键移动后只念当前地点，不重念整页。</summary>
+        private static void AnnounceFocus(int firstOnPage, int countOnPage)
+        {
+            int idx = firstOnPage + _focus;
+            if (idx < 0 || idx >= _entries.Count) return;
+            Entry e = _entries[idx];
+            string line = e.Name;
+            if (!string.IsNullOrEmpty(e.Floor)) line += "，" + e.Floor;
+            line += "。" + (_focus + 1) + " / " + countOnPage;
+            A11yHost.Diag("MAPCHOICE 焦点 -> " + e.Name + " (" + (_focus + 1) + "/" + countOnPage + ")");
+            Repeat.Say(line, true);
+            Reader.Remember(line);
         }
 
         // ------------------------------------------------------------------ 选择
@@ -630,7 +691,7 @@ namespace ManosabaA11y
                 Repeat.Say("这个地点已经失效。");
                 return;
             }
-            A11yHost.Diag("MAPCHOICE 数字键 " + pick + " -> " + e.Name + "（kind="
+            A11yHost.Diag("MAPCHOICE 选择 " + pick + " -> " + e.Name + "（kind="
                           + (e.Area == null ? "?" : SafeKind(e.Area)) + "）");
             _choiceDiagAt = Time.unscaledTime + 1.5f;
             try
@@ -656,8 +717,9 @@ namespace ManosabaA11y
         }
 
         /// <summary>
-        /// 点一个地图地点。优先派发 EventSystem 的指针点击（走游戏的完整点击链），
-        /// 没有再退回 Button.onClick —— 两者都试，实测哪个管用看诊断日志。
+        /// 点一个地图地点。优先派发 EventSystem 的 pointerClick，让游戏按钮走完整点击链；
+        /// 没有接收者时再退到 Button.onClick。实测这条路径目前仍未写进 chosenAreaId，
+        /// 但它是游戏自己的 UI 事件入口，不合成鼠标坐标。
         /// </summary>
         private static bool ClickArea(WitchTrials.Views.MapArea a)
         {
@@ -683,14 +745,9 @@ namespace ManosabaA11y
                 }
                 catch (Exception e) { A11yHost.Diag("MapChoice.ClickArea 指针事件失败: " + e.Message); }
             }
-            // 只有 pointerClick 没有任何接收者时才补 onClick。Button.OnPointerClick 本身
-            // 就会调 onClick；两个都无条件调用会把同一个地点选两次（审计 P0）。
-            if (!dispatched)
+            if (!dispatched && fb != null && fb.onClick != null)
             {
-                try
-                {
-                    if (fb != null && fb.onClick != null) { fb.onClick.Invoke(); dispatched = true; }
-                }
+                try { fb.onClick.Invoke(); dispatched = true; }
                 catch (Exception e) { A11yHost.Diag("MapChoice.ClickArea onClick 失败: " + e.Message); }
             }
             return dispatched;

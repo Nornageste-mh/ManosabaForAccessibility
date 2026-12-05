@@ -56,8 +56,8 @@ namespace ManosabaA11y
         {
             try
             {
-                // Esc / 数字键每帧都查：本作只有 6 FPS 左右，0.5s 节流会漏掉「快速按一下」的键。
-                MapChoice.Tick();
+                // 地图选点的方向键/回车统一由 A11yHost.TickUiNav 里的 MapChoice.Tick 处理；
+                // 这里再调一次会让同一次回车触发两次 Activate（实测 chosenAreaId 反而为空）。
                 if (_active != null) HandleCloseKey(_active, _activeTitle);
 
                 if (Time.unscaledTime < _nextScanAt) return;
@@ -180,6 +180,11 @@ namespace ManosabaA11y
         private static void AnnounceIfChanged(Transform root, string title)
         {
             string page = CurrentPageTitle(root, out string tabName);
+            // 本作进入 @choiceMapArea 时，地图页已经激活、MapPage 里已有可点地点，
+            // 但 Tab_Maps 的 isOn 仍可能停在 Tab_Clues（实机 areaN=8、页签=Tab_Clues）。
+            // 不能只信页签状态，否则 MapChoice 永远不会 Observe 地图页。
+            Transform mapPage = FindDescendant(root, "Page_Maps", 4);
+            bool mapPageActive = mapPage != null && mapPage.gameObject.activeInHierarchy;
             // 只念「当前页」里的东西：手册 5 个页面的对象都常驻，不限定范围会念出别的页
             // （run86 实测：地图页也把线索页的钢笔和 13 个角色名念了一遍）。
             Transform scope = root;
@@ -188,8 +193,13 @@ namespace ManosabaA11y
                 Transform pageRoot = FindDescendant(root, "Page_" + tabName.Substring(4), 4);
                 if (pageRoot != null) scope = pageRoot;
             }
+            if (mapPageActive)
+            {
+                scope = mapPage;
+                tabName = "Tab_Maps";
+            }
 
-            bool isMap = page.StartsWith("地图", StringComparison.Ordinal);
+            bool isMap = page.StartsWith("地图", StringComparison.Ordinal) || mapPageActive;
             MapVisible = isMap;
 
             if (isMap)

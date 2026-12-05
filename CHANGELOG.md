@@ -50,6 +50,9 @@
 6. `@printDebate` 的 `print:Debate` 也按议论闸门处理；重读仍直接 `Speech.Speak`，不经过闸门。
 7. 生产路径删除 `InputInject.Click`：地图改调 `MapAreaFocusButton` 的 pointerClick/onClick，证物改
    `Button.onClick`；`ClickArea` 只在 pointerClick 未处理时补一次 `onClick`，不再双派发。
+   地图选择态现在由 `ScreenAssist` 在 `Page_Maps` 已激活时进入（不再只看 `Tab_Maps.isOn`），
+   方向键在去重后的 8 个地点间移动并播报，Enter 才调游戏点击入口；`A11yFocus` 在地图选择态跳过提交，
+   避免回车误点页签。**地点激活仍未通过**，见下方未决。
 8. `CfgChoiceHotkeys` 默认 false；选项播报改「用方向键选择，按回车确认」。`A11yFocus` 把
    `ChoiceHandlerPanel` 视为活动界面，`Choices.BlockChoiceRevert` 只放行玩家按 Up/Down 对应方向的移动，
    阻止游戏把焦点自动拉回第一项；数字键直选仍可手动打开，但不再是默认路径（Framework X7）。
@@ -59,8 +62,15 @@
 10. 处刑长按：`A11yFocus.HandleExecution` 在当前焦点属于 `ExecutionButtonScreen` 时，Enter/Space
    按下调游戏自己的 `PressAsync()`、松开调 `ReleaseAsync()`；蓄满时按 `_checkIcon.alpha` 提示
    「蓄力完成，松开」。**尚未实机到达处刑场景**，只完成构建与静态接线；不能写成已验证。
+11. 地图选择态：`MapPage._displayableAreas` 实机为 0（`InitializeAreas` 没填表），
+   `@choiceMapArea` 真正下发的 `_restrictionAreas` 有 8 个 kind；`MapChoice` 在
+   `_restrictionAreas.Count>0` 时按选择态处理，不再误判为浏览态。方向键环形移动 + Enter 调
+   `ClickArea`；日志 `MAPCHOICE 焦点 -> 玄关大厅 (2/8)`。地点激活仍失败（见未决）。
 
 **实机验证**：
+- 地图（2026-12-05）：`@choiceMapArea` 打开后 `MAPCHOICE 播报 8 个地点 => ...在1F：1、会客厅。2、玄关大厅。...`；
+  `Down` 后 `MAPCHOICE 焦点 -> 玄关大厅 (2/8)`；但 Enter 后 `chosenAreaId=[-]`、剧情未推进，
+  因此只算“进入地图页 + 方向键/播报通过”，**地点激活未通**。
 - 标题：5 项播报、3 次 Down → 新游戏/鉴赏/系统设置、Enter 打开设置。
 - 设置：文字页打开即种到“文字显示速度”滑条；Right×3 播报 8/10→9/10→10/10，Left 回 9/10；
   在“文本跳过模式”开关上单按 Right 只出现 `FocusNav: block UnityEngine.UI.Toggle dir=Right`，选中项 2 秒内不变，Down 才到 `_2`；非滑条左右现在已单独复测。
@@ -76,12 +86,13 @@
 - 单元自测：`unit.selftest` 69/69（`focus-selftest2`，环境变量被启动器清掉，改游戏根目录
   `a11y_selftest.txt` 文件触发；`Harness` 在 `Stop-Game` 清理）。
 
-**未决**（详见 `docs/交互形态判定.md`）：地图/证物的新点击路径尚未实机复测；2026-12-05 用
-`JUMP=Act01_Chapter01/Act01_Chapter01_Adv25` 只到魔女手册线索页，按 Enter 未切到地图页，
-日志无 `MAPCHOICE`，因此地图仍未打勾；处刑长按已接
-`PressAsync/ReleaseAsync` 但尚未实机到处刑场景；Toast 已接线但尚未实机触发，HintDisplay 未接线；
-存档/魔女手册/对话记录/鉴赏未逐页实机；标题偶尔被隐藏 `SaveLoadUI` 抢焦点 1–3 帧；
-`tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标 `Skip`（手工证据已通过）。
+**未决**（详见 `docs/交互形态判定.md`）：地图方向键/播报已实测，但 Enter 后
+`MapPage.OnChoiceMapAreaAsync` 仍未完成（`chosenAreaId=[-]`、`_displayableAreas=0`），
+**地点激活未通**；不得恢复 `InputInject.Click` 或数字键绕过。证物新点击路径尚未实机复测；
+处刑长按已接 `PressAsync/ReleaseAsync` 但尚未实机到处刑场景；Toast 已接线但尚未实机触发，
+HintDisplay 未接线；存档/魔女手册/对话记录/鉴赏未逐页实机；标题偶尔被隐藏
+`SaveLoadUI` 抢焦点 1–3 帧；`tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标
+`Skip`（手工证据已通过）。
 
 
 ### v0.1.0.0（控制台窗口彻底不再出现；第一个「可以长期放着用」的版本）

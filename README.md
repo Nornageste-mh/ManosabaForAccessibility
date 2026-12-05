@@ -7,7 +7,7 @@
 不新增导航模式、不抢热键、不合成鼠标点击。
 
 - 当前版本：**0.1.1.0**（见 `CHANGELOG.md`；交互层按 Framework 重整、有配音剧情默认零朗读）
-- 状态：**进行中**（主线可玩；地图选点/处刑/Toast 尚未实机验证，见 `docs/交互形态判定.md`）
+- 状态：**进行中**（主线可玩；地图选点方向键/播报已实测、激活未通；处刑/Toast 尚未实机验证，见 `docs/交互形态判定.md`）
 
 | 项目信息（工作区 README 七项） | 内容 |
 |---|---|
@@ -274,7 +274,7 @@ Enabled = false
 | **魔女手册 / 对话记录整页界面** | ✅ 实机验证（run91）：打开即念「魔女手册，线索页签。内容：…」，地图页念「1F：会客厅、玄关大厅、…」；`Esc` 直接关闭并念「已关闭魔女手册。」（平台层射线被遮罩挡住，改由逐作层自己处理） |
 | 魔女手册（图鉴）控件命名 | ✅ 实机验证（run61：10 个组 = 记录页签/规定页签/地图页签/人物页签/魔女手册 14 项/线索页签；地图 29 个地点全部念中文名） |
 | 魔女手册方向键逐项移动 | ⚠️ 代码路径与标题菜单相同，但自动化合成扩展键不稳定，**未复测**（请实机按方向键确认） |
-| **地图页选择地点（`@choiceMapArea`）** | ⚠️ **不再是 ✅**：已删除 `InputInject.Click`（X6），改为调 `MapAreaFocusButton` 的 pointerClick/onClick；**新路径尚未实机复测**；数字键直选默认关闭 |
+| **地图页选择地点（`@choiceMapArea`）** | ⚠️ **部分实机**：已进入地图页，方向键在 8 个地点间移动并播报「当前：…」，Enter 走游戏 `MapAreaFocusButton` 的 pointerClick/onClick；但 `chosenAreaId` 仍为空、剧情不推进，**激活未通**；数字键直选默认关闭 |
 | **审判「出示证据 / 选证物」（`@choiceEvidence`）** | ⚠️ **不再是 ✅**：`ClickButton` 已改为 `Button.onClick` 且先查 `IsInteractable`；**尚未实机复测**；数字键直选默认关闭 |
 | 地图浏览态楼层切换（`PageUp`/`PageDown`） | ⚠️ 只编译验证：选择态禁用切层（会软锁），浏览态切层未单独复测 |
 | 游戏文本语言切换（简体中文 ↔ 日文） | ✅ 实机双向验证（zh-Hans / ja 两种输出） |
@@ -472,9 +472,11 @@ tools/                  仓库维护脚本（check-staged.ps1 等）
   平台层按约定不能改，逐作层的做法是 `ScreenAssist.cs`：自己播报页面内容 + `Esc` 直接
   调 `CloseButton.onClick`。地图地点（`MapAreaLabel`）根本不是 `Selectable`，平台层
   不会扫，必须单独取。
-- **本作的按钮不能靠合成派发点**：`onClick.Invoke()` 与 `ExecuteEvents.pointerClickHandler`
-  都返回成功（诊断 `点击派发 ok=True`），但 `MapPage.OnChoiceMapAreaAsync` 的 await 一直不返回。
-  必须 `InputInject.Click(screenX, screenY)` 往 `InputSystem` 事件队列塞真实的按下/抬起。
+- **地图选择仍差最后一步**：`ScreenAssist` 现在能在 `Page_Maps` 激活时进入地图选择态，
+  `MapChoice` 用方向键在 8 个地点间移动并播报；但 Enter 走 `MapAreaFocusButton` 的
+  pointerClick/onClick 后，`MapPage.OnChoiceMapAreaAsync` 的 await 仍未完成
+  （`chosenAreaId=[-]`、`_displayableAreas` 为 0）。这仍是未解问题，**不得**用
+  `InputInject.Click` 或数字键绕过。
 - **本机自动化环境的键盘注入不可靠**：`keybd_event`/`SendInput` 实测被系统挡掉
   （`SendInput` 返回 0），鼠标注入可用；所以验证 `Esc`/重读这类键位时，用插件内的
   `MANOSABA_A11Y_TEST_ESC` / `MANOSABA_A11Y_TEST_REPEAT` 钩子，真实按键留给玩家确认。
