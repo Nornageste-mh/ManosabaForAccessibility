@@ -76,7 +76,9 @@
 - 单元自测：`unit.selftest` 69/69（`focus-selftest2`，环境变量被启动器清掉，改游戏根目录
   `a11y_selftest.txt` 文件触发；`Harness` 在 `Stop-Game` 清理）。
 
-**未决**（详见 `docs/交互形态判定.md`）：地图/证物的新点击路径尚未实机复测；处刑长按已接
+**未决**（详见 `docs/交互形态判定.md`）：地图/证物的新点击路径尚未实机复测；2026-12-05 用
+`JUMP=Act01_Chapter01/Act01_Chapter01_Adv25` 只到魔女手册线索页，按 Enter 未切到地图页，
+日志无 `MAPCHOICE`，因此地图仍未打勾；处刑长按已接
 `PressAsync/ReleaseAsync` 但尚未实机到处刑场景；Toast 已接线但尚未实机触发，HintDisplay 未接线；
 存档/魔女手册/对话记录/鉴赏未逐页实机；标题偶尔被隐藏 `SaveLoadUI` 抢焦点 1–3 帧；
 `tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标 `Skip`（手工证据已通过）。

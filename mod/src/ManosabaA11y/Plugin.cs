@@ -272,6 +272,9 @@ namespace ManosabaA11y
             A11yHost.TickUiNav = () =>
             {
                 try { Choices.Update(); } catch (Exception e) { A11yHost.Diag("Choices: " + e.Message); }
+                // 地图/证物不是“模式”，是游戏自己的界面事件；停用 UiNav 时不能把它们的 Tick 一起删掉。
+                try { MapChoice.Tick(); } catch (Exception e) { A11yHost.Diag("MapChoice: " + e.Message); }
+                try { Evidence.Tick(); } catch (Exception e) { A11yHost.Diag("Evidence: " + e.Message); }
                 // 游戏自己的焦点层补线：无模式、无热键，只给当前可见 UI 补 Navigation/初始选中。
                 try { A11yFocus.Tick(); } catch (Exception e) { A11yHost.Diag("A11yFocus: " + e.Message); }
             };
