@@ -70,6 +70,7 @@ namespace ManosabaA11y
         private static int _floorSwitchCount;
         private static float _floorTestAt;
         private static float _choiceDiagAt;
+        private static float _lastActivateAt = -10f;
         private static bool _kindTestDone;
         /// <summary>游戏自己的允许名单（`MapPage._restrictionAreas` 的 MapAreaKind 名）。
         /// run112 实测：名单里的地点即使不在当前显示楼层，`onClick` 也会被游戏接受，
@@ -685,6 +686,9 @@ namespace ManosabaA11y
         private static void Activate(int pick)
         {
             if (pick < 1 || pick > _entries.Count) return;
+            // 实测一次回车可能因为两个调用路径在同一帧各激活一次；0.8 秒内只认第一次。
+            if (Time.unscaledTime - _lastActivateAt < 0.8f) return;
+            _lastActivateAt = Time.unscaledTime;
             Entry e = _entries[pick - 1];
             if (e == null || e.Button == null || e.Button.gameObject == null)
             {

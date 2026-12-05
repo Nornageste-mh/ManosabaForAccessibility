@@ -66,6 +66,7 @@
    `@choiceMapArea` 真正下发的 `_restrictionAreas` 有 8 个 kind；`MapChoice` 在
    `_restrictionAreas.Count>0` 时按选择态处理，不再误判为浏览态。方向键环形移动 + Enter 调
    `ClickArea`；日志 `MAPCHOICE 焦点 -> 玄关大厅 (2/8)`。地点激活仍失败（见未决）。
+   同一次回车曾出现两次 `Activate`，现加 0.8 秒去重，只认第一次。
 
 **实机验证**：
 - 地图（2026-12-05）：`@choiceMapArea` 打开后 `MAPCHOICE 播报 8 个地点 => ...在1F：1、会客厅。2、玄关大厅。...`；
