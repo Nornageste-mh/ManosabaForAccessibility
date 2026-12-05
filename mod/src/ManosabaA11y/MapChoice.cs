@@ -792,6 +792,9 @@ namespace ManosabaA11y
                 try { if (vars.VariableExists("chosenAreaFlag")) flag = VarText(vars.GetVariableValue("chosenAreaFlag")); }
                 catch (Exception e) { flag = "err:" + e.Message; }
                 A11yHost.Diag("MAPCHOICE 变量: chosenAreaId=[" + id + "] chosenAreaFlag=[" + flag + "]");
+                bool failed = string.IsNullOrEmpty(id) || id == "-" || id == "[-]"
+                              || id.StartsWith("err:", StringComparison.Ordinal);
+                if (failed) Repeat.Say("选择没有生效，请重试。", false);
             }
             catch (Exception e) { A11yHost.Diag("MAPCHOICE 变量: " + e.Message); }
         }
