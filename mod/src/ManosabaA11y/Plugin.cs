@@ -471,6 +471,10 @@ namespace ManosabaA11y
                 _harmony.PatchAll(typeof(EventSystemSelectOnePatch));
                 _harmony.PatchAll(typeof(EventSystemSelectTwoPatch));
                 _harmony.PatchAll(typeof(UiVisibilityChangedPatch));
+                // Toast 横幅：挂游戏自己的 ToastAppearance.SetText，只读文本，不改显示。
+                _harmony.PatchAll(typeof(ToastAppearanceSetTextPatch));
+                // Toast 横幅是游戏自己的 SetText 入口；只朗读，不改显示/时长。
+                _harmony.PatchAll(typeof(ToastAppearanceSetTextPatch));
 
                 // 把已挂补丁数打进日志：漏挂是静默故障，必须能一眼看出来。
                 int patched = 0;

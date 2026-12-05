@@ -53,6 +53,9 @@
 8. `CfgChoiceHotkeys` 默认 false；选项播报改「用方向键选择，按回车确认」。`A11yFocus` 把
    `ChoiceHandlerPanel` 视为活动界面，`Choices.BlockChoiceRevert` 只放行玩家按 Up/Down 对应方向的移动，
    阻止游戏把焦点自动拉回第一项；数字键直选仍可手动打开，但不再是默认路径（Framework X7）。
+9. 新增 `ToastPatch.cs`：挂游戏自己的 `ToastAppearance.SetText(string)`，把 `@toast` 横幅交给
+   `Repeat.Say(text, false)`；不新建 UI、不改游戏状态。该入口是 void，规避 G15 的 UniTask 返回类型问题。
+   **尚未实机触发**：本机没有可稳定直达 `@toast` 行的跳转脚本，只完成构建与静态接线验证。
 
 **实机验证**：
 - 标题：5 项播报、3 次 Down → 新游戏/鉴赏/系统设置、Enter 打开设置。
@@ -71,8 +74,9 @@
   `a11y_selftest.txt` 文件触发；`Harness` 在 `Stop-Game` 清理）。
 
 **未决**（详见 `docs/交互形态判定.md`）：地图/证物的新点击路径尚未实机复测；处刑长按无键盘等价；
-Toast/HintDisplay 未接线；存档/魔女手册/对话记录/鉴赏未逐页实机；标题偶尔被隐藏 `SaveLoadUI` 抢焦点 1–3 帧；
-`tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标 `Skip`（手工证据已通过）。
+Toast 已接线但尚未实机触发，HintDisplay 未接线；存档/魔女手册/对话记录/鉴赏未逐页实机；标题偶尔被
+隐藏 `SaveLoadUI` 抢焦点 1–3 帧；`tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标 `Skip`
+（手工证据已通过）。
 
 
 ### v0.1.0.0（控制台窗口彻底不再出现；第一个「可以长期放着用」的版本）
