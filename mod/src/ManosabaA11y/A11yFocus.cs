@@ -61,12 +61,24 @@ namespace ManosabaA11y
         private static GameObject _lastSel;       // 最近一次有效的游戏选中项（用于被清空时兜底）
         private static GameObject _announcedSel;  // 最近一次播报过的选中项
         private static int _reannounceFrame = -1;
+        private static WitchTrials.Views.ExecutionButtonScreen _exec;
+        private static bool _execPressed;
+        private static bool _execFullAnnounced;
 
         internal static void Tick()
         {
             // 按键边沿只在按下的那一帧有效，必须每帧读；资源扫描只在界面事件/失效时做。
             TrackSelection();
-            if (_items.Count > 0) HandleActivation(_items);
+            if (_items.Count > 0)
+            {
+                // 处刑按钮是“按住蓄力”，不能走普通 submit；先交给游戏自己的
+                // PressAsync/ReleaseAsync，再决定要不要补 Submit。
+                if (!HandleExecution(_items)) HandleActivation(_items);
+            }
+            else
+            {
+                ReleaseExecution();
+            }
 
             // 开关/下拉被提交后，游戏可能只改值不改选中项；隔两帧重播一次，
             // 让读屏听到「开/关」或新的下拉值，而不是只听到旧状态。
@@ -195,6 +207,88 @@ namespace ManosabaA11y
             if (focus == null || !Contains(items, focus))
             {
                 try { ui.FocusObject = cur; } catch (Exception e) { A11yHost.Diag("A11yFocus.FocusObject: " + e.Message); }
+            }
+        }
+
+        /// <summary>
+        /// 处刑按钮（ExecutionButtonScreen）是“按住 → 蓄满 → 松开”的交互。
+        /// 直接调用游戏自己的 PressAsync/ReleaseAsync，不合成鼠标事件；玩家仍用 Enter/Space，
+        /// 与普通按钮的“按一下”不同，按住阶段会进重读缓冲并提示。
+        /// 返回 true 表示当前焦点属于处刑按钮，已由这里处理，不要再走普通 Submit。
+        /// </summary>
+        private static bool HandleExecution(List<Selectable> items)
+        {
+            EventSystem es = EventSystem.current;
+            GameObject cur = es == null ? null : es.currentSelectedGameObject;
+            Selectable sel = cur == null ? null : cur.GetComponent<Selectable>();
+            WitchTrials.Views.ExecutionButtonScreen screen =
+                sel == null ? null : sel.GetComponentInParent<WitchTrials.Views.ExecutionButtonScreen>();
+
+            if (screen == null)
+            {
+                ReleaseExecution();
+                return false;
+            }
+
+            Keyboard kb = Keyboard.current;
+            if (kb == null) return true;
+
+            bool down = kb.enterKey.wasPressedThisFrame
+                        || kb.numpadEnterKey.wasPressedThisFrame
+                        || kb.spaceKey.wasPressedThisFrame;
+            bool up = kb.enterKey.wasReleasedThisFrame
+                      || kb.numpadEnterKey.wasReleasedThisFrame
+                      || kb.spaceKey.wasReleasedThisFrame;
+
+            if (down && !_execPressed && sel != null && sel.IsInteractable())
+            {
+                _execPressed = true;
+                _execFullAnnounced = false;
+                _exec = screen;
+                try
+                {
+                    _ = screen.PressAsync();
+                    A11yHost.Diag("A11yFocus: execution press -> " + PathOf(cur));
+                    Repeat.Say("按住蓄力，蓄满后松开。", false);
+                }
+                catch (Exception e)
+                {
+                    _execPressed = false;
+                    _exec = null;
+                    A11yHost.Diag("A11yFocus.execution press: " + e.Message);
+                }
+            }
+
+            if (up) ReleaseExecution();
+
+            // 蓄满时游戏会把 _checkIcon 的 alpha 拉起来；只提示一次，不重复朗读。
+            if (_execPressed && _exec != null && !_execFullAnnounced
+                && _exec._checkIcon != null && _exec._checkIcon.alpha > 0.5f)
+            {
+                _execFullAnnounced = true;
+                A11yHost.Diag("A11yFocus: execution full");
+                Repeat.Say("蓄力完成，松开。", false);
+            }
+
+            return true;
+        }
+
+        private static void ReleaseExecution()
+        {
+            if (!_execPressed) return;
+            _execPressed = false;
+            _execFullAnnounced = false;
+            WitchTrials.Views.ExecutionButtonScreen screen = _exec;
+            _exec = null;
+            if (screen == null) return;
+            try
+            {
+                _ = screen.ReleaseAsync();
+                A11yHost.Diag("A11yFocus: execution release");
+            }
+            catch (Exception e)
+            {
+                A11yHost.Diag("A11yFocus.execution release: " + e.Message);
             }
         }
 

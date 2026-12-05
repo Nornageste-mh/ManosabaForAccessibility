@@ -144,6 +144,12 @@
       <HintPath>$(InteropDir)\Elringus.Naninovel.Runtime.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- ExecutionButtonScreen.PressAsync/ReleaseAsync 返回 Cysharp UniTask；只在处刑按钮的
+         键盘替代里调用，必须显式引用，不能用通配符。 -->
+    <Reference Include="UniTask">
+      <HintPath>$(InteropDir)\UniTask.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <!-- GigaCreation.NaninovelExtender.Core：基类 NaninovelManager（StartGameScenarioName 在它身上） -->
     <Reference Include="GigaCreation.NaninovelExtender.Core">
       <HintPath>$(InteropDir)\GigaCreation.NaninovelExtender.Core.dll</HintPath>

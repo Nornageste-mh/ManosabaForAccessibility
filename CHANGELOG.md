@@ -56,6 +56,9 @@
 9. 新增 `ToastPatch.cs`：挂游戏自己的 `ToastAppearance.SetText(string)`，把 `@toast` 横幅交给
    `Repeat.Say(text, false)`；不新建 UI、不改游戏状态。该入口是 void，规避 G15 的 UniTask 返回类型问题。
    **尚未实机触发**：本机没有可稳定直达 `@toast` 行的跳转脚本，只完成构建与静态接线验证。
+10. 处刑长按：`A11yFocus.HandleExecution` 在当前焦点属于 `ExecutionButtonScreen` 时，Enter/Space
+   按下调游戏自己的 `PressAsync()`、松开调 `ReleaseAsync()`；蓄满时按 `_checkIcon.alpha` 提示
+   「蓄力完成，松开」。**尚未实机到达处刑场景**，只完成构建与静态接线；不能写成已验证。
 
 **实机验证**：
 - 标题：5 项播报、3 次 Down → 新游戏/鉴赏/系统设置、Enter 打开设置。
@@ -73,10 +76,10 @@
 - 单元自测：`unit.selftest` 69/69（`focus-selftest2`，环境变量被启动器清掉，改游戏根目录
   `a11y_selftest.txt` 文件触发；`Harness` 在 `Stop-Game` 清理）。
 
-**未决**（详见 `docs/交互形态判定.md`）：地图/证物的新点击路径尚未实机复测；处刑长按无键盘等价；
-Toast 已接线但尚未实机触发，HintDisplay 未接线；存档/魔女手册/对话记录/鉴赏未逐页实机；标题偶尔被
-隐藏 `SaveLoadUI` 抢焦点 1–3 帧；`tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标 `Skip`
-（手工证据已通过）。
+**未决**（详见 `docs/交互形态判定.md`）：地图/证物的新点击路径尚未实机复测；处刑长按已接
+`PressAsync/ReleaseAsync` 但尚未实机到处刑场景；Toast 已接线但尚未实机触发，HintDisplay 未接线；
+存档/魔女手册/对话记录/鉴赏未逐页实机；标题偶尔被隐藏 `SaveLoadUI` 抢焦点 1–3 帧；
+`tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标 `Skip`（手工证据已通过）。
 
 
 ### v0.1.0.0（控制台窗口彻底不再出现；第一个「可以长期放着用」的版本）
