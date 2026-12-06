@@ -1353,6 +1353,21 @@ namespace ManosabaA11y
                         _jumpPath = System.IO.File.ReadAllText(jumpFile).Trim();
                 }
                 catch (Exception e) { Plugin.L.LogWarning("[a11y] 读取 a11y_jump.txt 失败: " + e.Message); }
+                // 文件内容也允许 "脚本路径|行号"；必须把 "|行号" 从路径里剥掉，
+                // 否则 LoadAndPlayAtLine 会拿 "Act...Trial05|590" 当脚本名，静默失败。
+                if (!string.IsNullOrEmpty(_jumpPath))
+                {
+                    int fileBar = _jumpPath.LastIndexOf('|');
+                    if (fileBar > 0)
+                    {
+                        int fileLine;
+                        if (int.TryParse(_jumpPath.Substring(fileBar + 1), out fileLine))
+                        {
+                            _jumpLine = fileLine;
+                            _jumpPath = _jumpPath.Substring(0, fileBar);
+                        }
+                    }
+                }
                 // MANOSABA_A11Y_JUMP_LINE="<scriptPath>|<lineIndex>"：跳到剧本的**指定行**。
                 // 为什么需要它：`LoadAndPlay` 只把脚本装进播放列表，遇到 `@choiceEvidence`
                 // 这种要等玩家操作的命令就走不到（试过调 UI 方法、单独执行 Command 都不行）。
