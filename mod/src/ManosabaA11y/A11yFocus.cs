@@ -64,6 +64,10 @@ namespace ManosabaA11y
         private static WitchTrials.Views.ExecutionButtonScreen _exec;
         private static bool _execPressed;
         private static bool _execFullAnnounced;
+        // 方向键先记一帧，下一帧再判断游戏有没有自己移动；避免和游戏各移动一次。
+        private static int _navAt = -1;
+        private static int _navDir;
+        private static GameObject _navStart;
 
         internal static void Tick()
         {
@@ -145,24 +149,47 @@ namespace ManosabaA11y
             if (uiName.IndexOf("ChoiceHandler", StringComparison.OrdinalIgnoreCase) >= 0) return;
             if (uiName.IndexOf("Execution", StringComparison.OrdinalIgnoreCase) >= 0) return;
 
-            Keyboard kb = Keyboard.current;
-            if (kb == null) return;
-            bool down = kb.downArrowKey.wasPressedThisFrame;
-            bool up = kb.upArrowKey.wasPressedThisFrame;
-            if (!down && !up) return;
-
             EventSystem es = EventSystem.current;
             if (es == null) return;
             GameObject cur = es.currentSelectedGameObject;
-            if (cur == null || !ReferenceEquals(cur, _lastSel) || !Contains(_items, cur)) return;
-            Selectable sel = cur.GetComponent<Selectable>();
-            int idx = sel == null ? -1 : _items.IndexOf(sel);
-            if (idx < 0) return;
 
-            int next = down ? Math.Min(idx + 1, _items.Count - 1) : Math.Max(idx - 1, 0);
-            if (next == idx) return;
-            es.SetSelectedGameObject(_items[next].gameObject);
-            A11yHost.Diag("A11yFocus: nav " + (down ? "down" : "up") + " -> " + PathOf(_items[next].gameObject));
+            // 上一帧收到方向键：先看游戏有没有自己移动。
+            // 已经移动就尊重游戏；没移动才由我们补一步。
+            if (_navAt >= 0)
+            {
+                if (Time.frameCount <= _navAt) return;
+                GameObject start = _navStart;
+                int dir = _navDir;
+                _navAt = -1;
+                _navStart = null;
+                if (cur == null || start == null || cur.GetInstanceID() != start.GetInstanceID()) return;
+                if (!Contains(_items, cur)) return;
+                Selectable sel = cur.GetComponent<Selectable>();
+                int idx = sel == null ? -1 : _items.IndexOf(sel);
+                if (idx < 0) return;
+                int next = dir > 0 ? Math.Min(idx + 1, _items.Count - 1) : Math.Max(idx - 1, 0);
+                if (next == idx) return;
+                es.SetSelectedGameObject(_items[next].gameObject);
+                A11yHost.Diag("A11yFocus: nav " + (dir > 0 ? "down" : "up") + " -> " + PathOf(_items[next].gameObject));
+                return;
+            }
+
+            Keyboard kb = Keyboard.current;
+            bool down = kb != null && kb.downArrowKey.wasPressedThisFrame;
+            bool up = kb != null && kb.upArrowKey.wasPressedThisFrame;
+            // 新版 Input System 在个别界面会先于插件清掉 wasPressedThisFrame；
+            // 旧输入锁存器作为兜底，保证标题/菜单至少有一条路径能收到方向键。
+            if (!down) down = KeyEdge.Pressed(KeyCode.DownArrow);
+            if (!up) up = KeyEdge.Pressed(KeyCode.UpArrow);
+            if (!down && !up) return;
+            if (cur == null || !Contains(_items, cur)) return;
+            // 这一帧游戏已经自己移动过了（cur 与上一帧不同），不要再补一步。
+            if (_lastSel == null || cur.GetInstanceID() != _lastSel.GetInstanceID()) return;
+
+            // 不立刻移动：记下起点，下一帧确认游戏没有处理，再补一步。
+            _navAt = Time.frameCount;
+            _navDir = down ? 1 : -1;
+            _navStart = cur;
         }
 
         /// <summary>
