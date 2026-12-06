@@ -186,9 +186,12 @@ namespace ManosabaA11y
 
             GameObject cur = es.currentSelectedGameObject;
             Selectable curSel = cur == null ? null : cur.GetComponent<Selectable>();
-            bool firstTime = !ReferenceEquals(_seededUi, ui);
-            if (firstTime) _seededUi = ui;
-            bool valid = !firstTime && cur != null && Contains(items, cur) && IsUsable(curSel);
+            // 只要当前选中项仍是这个界面的可用项，就不要重新种焦点。
+            // 标题界面的 CustomUI 实例可能每次扫描都换一个；旧逻辑用
+            // ReferenceEquals(_seededUi, ui) 判 firstTime，会在玩家按 Down 后
+            // 立刻把焦点种回第一项（LoadGame），导致方向键看起来失灵。
+            bool valid = cur != null && Contains(items, cur) && IsUsable(curSel);
+            if (valid) _seededUi = ui;
             if (!valid)
             {
                 // 每帧只种一次，避免和游戏同帧的 SetSelectedGameObject 互相覆盖。
