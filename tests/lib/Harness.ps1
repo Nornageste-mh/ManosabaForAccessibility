@@ -138,6 +138,14 @@ function Start-Game {
         New-Item -ItemType File -Path $script:SelfTestTrigger -Force | Out-Null
     }
 
+    # 启动器会清掉环境变量；剧本跳转改用游戏根目录文件（插件启动时读取）。
+    # 每个用例先清掉旧文件，避免把上一个用例的跳转带进来。
+    $script:JumpTrigger = Join-Path $script:GameDir 'a11y_jump.txt'
+    Remove-Item $script:JumpTrigger -Force -ErrorAction SilentlyContinue
+    if ($Env.ContainsKey('MANOSABA_A11Y_JUMP') -and $Env['MANOSABA_A11Y_JUMP']) {
+        Set-Content -Path $script:JumpTrigger -Value $Env['MANOSABA_A11Y_JUMP'] -Encoding ASCII
+    }
+
     foreach ($k in $Env.Keys) { Set-Item -Path "Env:$k" -Value $Env[$k] }
     $exe = Join-Path $script:GameDir 'manosaba.exe'
     $p = Start-Process $exe -WorkingDirectory $script:GameDir -PassThru
@@ -171,7 +179,11 @@ function Stop-Game {
     if ($script:SelfTestTrigger -and (Test-Path $script:SelfTestTrigger)) {
         Remove-Item $script:SelfTestTrigger -Force -ErrorAction SilentlyContinue
     }
+    if ($script:JumpTrigger -and (Test-Path $script:JumpTrigger)) {
+        Remove-Item $script:JumpTrigger -Force -ErrorAction SilentlyContinue
+    }
     $script:SelfTestTrigger = $null
+    $script:JumpTrigger = $null
     Start-Sleep -Milliseconds 800
 }
 

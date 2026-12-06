@@ -229,6 +229,55 @@ $Cases = @(
         }
     },
 
+    # ---------------------------------------------------------------- 地图层
+    @{
+        Id = 'map.select'; Title = '地图选点：方向键 + 回车完成地点选择'; Group = '界面/地图'
+        Env = @{ MANOSABA_A11Y_DIAG = '1'; MANOSABA_A11Y_JUMP = 'Act01_Chapter02/Act01_Chapter02_Adv08' }
+        Timeout = 300
+        Body = {
+            param($Game, $Result)
+            $ready = Wait-Log -Pattern 'loaded v[0-9.]+ \(IL2CPP' -TimeoutSec 60
+            Add-Check $Result '插件加载' $ready.Ok $ready.Line
+
+            # 不用 Enter-Story：它在看到 JUMP 已进正片后会补点 3 下，可能把
+            # LoadAndPlay 的 4 秒延迟跳转打断（实测停在 Adv01）。
+            Focus-Game $Game.Hwnd | Out-Null
+            $started = $false
+            for ($i = 0; $i -lt 8; $i++) {
+                $null = Click-Rel $Game.Hwnd 0.220 0.832
+                $j = Wait-Log -Pattern 'JUMP 已进正片' -TimeoutSec 25
+                if ($j.Ok) { $started = $true; break }
+            }
+            Add-Check $Result '进入正片并触发跳转' $started "尝试 $($i + 1) 次"
+            if ($started) {
+                # 不单独断言 Adv08 的 Reader.Reset：日志先于 MAPCHOICE 写入时 Wait-Log 会错过；
+                # 下面的「地图页播报 5 个允许地点」已经证明跳转落地。
+                # LoadAndPlayAtLine 落地后脚本可能停在第一行，需要一次推进才执行 @choiceMapArea；
+                # 只发一次 Space，避免连发把刚打开的地图选项选掉。
+                Start-Sleep -Seconds 10
+                Send-Key $Game.Hwnd 0x20 420
+                Start-Sleep -Seconds 4
+                $map = Wait-Log -Pattern 'MAPCHOICE 播报 5 个地点' -TimeoutSec 120
+                Add-Check $Result '地图页播报 5 个允许地点' $map.Ok $map.Line
+                if ($map.Ok) {
+                    Send-Key $Game.Hwnd 0x28 420 @() $true
+                    Start-Sleep -Milliseconds 1400
+                    $focus = Wait-Log -Pattern 'MAPCHOICE 焦点 -> 招待所 \(2/5\)' -TimeoutSec 20
+                    Add-Check $Result 'Down 移到招待所' $focus.Ok $focus.Line
+
+                    Send-Key $Game.Hwnd 0x0D 420
+                    Start-Sleep -Milliseconds 1500
+                    $chosen = Wait-Log -Pattern 'chosenAreaId=\[String:FrontGuesthouse\]' -TimeoutSec 20
+                    Add-Check $Result 'Enter 写回 chosenAreaId' $chosen.Ok $chosen.Line
+
+                    $next = Wait-Log -Pattern 'Reader.Reset: 剧本切换 -> \[Act01_Chapter02/Act01_Chapter02_Adv10\]' -TimeoutSec 60
+                    Add-Check $Result '选择后剧情进入 Adv10' $next.Ok $next.Line
+                    $Result.Shots += (Shot $Game.Hwnd 'map-select')
+                }
+            }
+        }
+    },
+
     # ---------------------------------------------------------------- 审判层
     @{
         Id = 'trial.debate'; Title = '审判辩论朗读（debate 通道）'; Group = '剧情/审判'
