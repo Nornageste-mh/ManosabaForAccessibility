@@ -324,7 +324,7 @@ pwsh -File tests\Suite.ps1 -Only unit.selftest   # 单元层：纯逻辑 69 条�
 pwsh -File tests\Suite.ps1                       # 12 个默认用例：标题/对话/说话人/配音/退格/选项/辩论/加载/性能/整页界面/语言
 ```
 
-- 套件共 14 个用例，其中 `evidence.present` / `map.choice` 标了 `Skip`（默认批次不跑，`-Only` 指定时才跑）。
+- 套件默认批次含 `map.select`（真实第二天地图、方向键+Enter、`chosenAreaId`、进入 Adv10）；`evidence.present` / `map.choice` 等旧用例标了 `Skip`（默认批次不跑，`-Only` 指定时才跑）。
 - 单元层在插件进程内跑（`mod\src\ManosabaA11y\SelfTest.cs`，`MANOSABA_A11Y_SELFTEST=1`）：
   IL2CPP 下 `TextProc` 等类型进程外引用不到，放运行时里跑才可信。
 - 集成层每个用例**独立启动一次游戏**，真点击进正片 → 跳目标剧本 → 断言日志证据行，

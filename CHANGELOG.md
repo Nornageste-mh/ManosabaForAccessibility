@@ -83,6 +83,9 @@
 - 单元/套件：`unit.selftest` 69/69（`SELFTEST SUMMARY total=69 pass=69 fail=0`）；`menu.title` 5/5（`focus-title3`）、
   `story.adv` 4/4（`focus-story`）、`story.voice_gate` 3/3（`focus-voiced`），均为 2026-12-05 实跑；
   事件化 `A11yFocus` 后 `focus-final6` 复跑仍 4/4（35/46/75/183 秒）。
+  2026-12-06 新增 `map.select`：真实 `Adv08` 地图、Down 到招待所、Enter 后 `chosenAreaId=FrontGuesthouse`
+  并进入 `Adv10`；`unit.selftest`/`menu.title`/`story.voice_gate`/`map.select` 合跑 4/4
+  （`final-map2-report.md`）。
   套件 Harness 已修 F: 游戏路径、子进程窗口查找（启动器 PID 没有窗口）、标题用例改断言 `A11yFocus`。
 - 配音：`Reader.voiced[reveal] id=0101Adv02_Ema001 => 有配音，跳过正文 重读缓冲=樱羽艾玛：——不对！`，
   日志无 `[朗读]`；无配音旁白照读；紧接 `=` 得到 `重读: 樱羽艾玛：——不对！` + `[朗读] 樱羽艾玛：——不对！`。
