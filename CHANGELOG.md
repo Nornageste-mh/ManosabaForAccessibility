@@ -103,6 +103,17 @@ HintDisplay 未接线；存档/魔女手册/对话记录/鉴赏未逐页实机�
 `SaveLoadUI` 抢焦点 1–3 帧；`tests/Suite.ps1` 的 `story.choice` 因 jump 停不到选项，暂标
 `Skip`（手工证据已通过）。
 
+**后续修复（2026-12-07，未升版）**：
+- 标题焦点：`SeedSelection` 只在当前选中项为空/不可用时种焦点，不再每次扫描把玩家移到的位置拉回
+  `Button_LoadGame`（`631c3a8`）。
+- 方向键：部分界面 InputSystem 不把 Move 送给 `Selectable`，`A11yFocus.HandleVerticalNavigation`
+  增加显式上下移动兜底；先延迟一帧判断游戏是否已自己移动，确认没移动才补一步，避免标题
+  “按一次 Down 跳两格”。`Keyboard.current` 的边沿缺失时用 `KeyEdge` 兜底（`1736e2d`）。
+  实机：标题 Down→NewGame、再 Down→Gallery、Up→NewGame，各一步；`menu.title` 5/5、
+  `story.voice_gate` 3/3（tag `navfix2`）。
+- 审判证物/处刑仍未完成：`docs/审判证物键盘路径.md` 记录“图鉴可打开、出示按钮无反应”的实机卡点；
+  不能把本次方向键修复写成处刑已验证。
+
 
 ### v0.1.0.0（控制台窗口彻底不再出现；第一个「可以长期放着用」的版本）
 
