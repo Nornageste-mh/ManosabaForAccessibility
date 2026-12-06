@@ -71,7 +71,11 @@ namespace ManosabaA11y
             // 此时 A11yFocus 不能再把回车提交给 Tab_Maps，也不能插播页签标签。
             if (MapChoice.IsChoosing) return;
 
-            // 按键边沿只在按下的那一帧有效，必须每帧读；资源扫描只在界面事件/失效时做。
+            // 本作的 InputSystem UI 模块在部分界面只处理指针，键盘 Move 不会送到
+            // Selectable；如果这一帧方向键按下后选中项仍是上一帧的同一个，就由
+            // 我们显式移动，避免标题/菜单“按上下没反应”。游戏自己已经移动时
+            // （cur != _lastSel）不重复移动。
+            HandleVerticalNavigation();
             TrackSelection();
             if (_items.Count > 0)
             {
@@ -127,6 +131,38 @@ namespace ManosabaA11y
             {
                 AnnounceSliderChange(cur);
             }
+        }
+
+        /// <summary>
+        /// 键盘上下导航的兜底：游戏部分界面不把 Move 事件送给 Selectable。
+        /// 仅在“这一帧方向键按下、但选中项仍是上一帧同一项”时移动，游戏自己
+        /// 已经处理过的界面不会二次移动。选项面板与处刑按钮由各自逻辑接管。
+        /// </summary>
+        private static void HandleVerticalNavigation()
+        {
+            if (_ui == null || _items.Count < 2) return;
+            string uiName = _ui.name ?? "";
+            if (uiName.IndexOf("ChoiceHandler", StringComparison.OrdinalIgnoreCase) >= 0) return;
+            if (uiName.IndexOf("Execution", StringComparison.OrdinalIgnoreCase) >= 0) return;
+
+            Keyboard kb = Keyboard.current;
+            if (kb == null) return;
+            bool down = kb.downArrowKey.wasPressedThisFrame;
+            bool up = kb.upArrowKey.wasPressedThisFrame;
+            if (!down && !up) return;
+
+            EventSystem es = EventSystem.current;
+            if (es == null) return;
+            GameObject cur = es.currentSelectedGameObject;
+            if (cur == null || !ReferenceEquals(cur, _lastSel) || !Contains(_items, cur)) return;
+            Selectable sel = cur.GetComponent<Selectable>();
+            int idx = sel == null ? -1 : _items.IndexOf(sel);
+            if (idx < 0) return;
+
+            int next = down ? Math.Min(idx + 1, _items.Count - 1) : Math.Max(idx - 1, 0);
+            if (next == idx) return;
+            es.SetSelectedGameObject(_items[next].gameObject);
+            A11yHost.Diag("A11yFocus: nav " + (down ? "down" : "up") + " -> " + PathOf(_items[next].gameObject));
         }
 
         /// <summary>
