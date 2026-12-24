@@ -71,9 +71,8 @@ namespace ManosabaA11y
 
         internal static void Tick()
         {
-            // 地图选点有自己的“地点焦点”（MapChoice._focus），方向键/回车由它处理；
-            // 此时 A11yFocus 不能再把回车提交给 Tab_Maps，也不能插播页签标签。
-            if (MapChoice.IsChoosing) return;
+            // 地图选点 / 证物出示有自己的键盘交互，此时 A11yFocus 不干预。
+            if (MapChoice.IsChoosing || Evidence.IsChoosing) return;
 
             // 本作的 InputSystem UI 模块在部分界面只处理指针，键盘 Move 不会送到
             // Selectable；如果这一帧方向键按下后选中项仍是上一帧的同一个，就由
@@ -374,7 +373,11 @@ namespace ManosabaA11y
                            || kb.spaceKey.wasPressedThisFrame;
             if (!pressed) return;
 
-            if (SubmitAlreadyTriggered()) return;
+            if (SubmitAlreadyTriggered())
+            {
+                NotifyWitchBookInteraction();
+                return;
+            }
 
             EventSystem es = EventSystem.current;
             GameObject cur = es == null ? null : es.currentSelectedGameObject;
@@ -388,11 +391,26 @@ namespace ManosabaA11y
                 ExecuteEvents.Execute(cur, null, ExecuteEvents.submitHandler);
                 A11yHost.Diag("A11yFocus: submit -> " + PathOf(cur));
                 _reannounceFrame = Time.frameCount + 2;
+                NotifyWitchBookInteraction();
             }
             catch (Exception e)
             {
                 A11yHost.Diag("A11yFocus.submit: " + e.Message);
             }
+        }
+
+        /// <summary>魔女手册内提交（选条目/切页签/翻页）后，立刻重扫控件并触发当前页内容播报。</summary>
+        private static void NotifyWitchBookInteraction()
+        {
+            try
+            {
+                if (_ui != null && _ui.TryCast<WitchBookUi>() != null)
+                {
+                    RequestScan();
+                    ScreenAssist.ForceReannounce();
+                }
+            }
+            catch { }
         }
 
         private static void TrackSelection()
@@ -608,7 +626,95 @@ namespace ManosabaA11y
             extra.Sort(CompareVisual);
             dst.AddRange(extra);
             OrderOptionsTabs(ui, dst);
+            FilterAndOrderWitchBook(ui, dst);
             OrderTrailingControls(dst);
+        }
+
+        /// <summary>
+        /// 魔女手册（WitchBookUi）专用过滤与排序：
+        ///   1. 去掉地图浏览态的 MapAreaFocusButton（选点态由 MapChoice 接管）；
+        ///   2. 去掉非当前激活页里的隐藏控件（按 WitchBookPageBase._canvas.enabled 判定）；
+        ///   3. 顺序固定为：底部条目卡（左→右）→ 翻页按钮 → 当前页动作按钮 → 可见页签 → 关闭按钮（末尾由 OrderTrailingControls 排）。
+        /// </summary>
+        private static void FilterAndOrderWitchBook(CustomUI ui, List<Selectable> items)
+        {
+            WitchBookUi book = null;
+            try { book = ui.TryCast<WitchBookUi>(); } catch { }
+            if (book == null || book._witchBookScreen == null) return;
+
+            WitchBookScreen scr = book._witchBookScreen;
+            WitchBookHelper.TryGetActivePage(scr, out WitchTrials.Models.WitchBookCategory _, out WitchBookPageBase activePage);
+            Transform activePageT = activePage != null ? activePage.transform : null;
+
+            var cards = new List<Selectable>(16);
+            var paging = new List<Selectable>(4);
+            var pageActions = new List<Selectable>(8);
+            var tabs = new List<Selectable>(6);
+            var trailing = new List<Selectable>(2);
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                Selectable s = items[i];
+                if (s == null) continue;
+
+                if (IsTrailingControl(s))
+                {
+                    trailing.Add(s);
+                    continue;
+                }
+
+                // 地图地点按钮在浏览态不放进焦点环（选点态由 MapChoice 接管）
+                if (s.TryCast<MapAreaFocusButton>() != null || s.GetComponent<MapAreaFocusButton>() != null)
+                    continue;
+
+                // 页签（WitchTrialsTabToggle）：只保留 _canvas.enabled 的可见页签
+                WitchTrialsTabToggle tab = s.GetComponentInParent<WitchTrialsTabToggle>();
+                if (tab != null)
+                {
+                    if (tab._canvas != null && !tab._canvas.enabled) continue;
+                    tabs.Add(s);
+                    continue;
+                }
+
+                // 底部条目卡片（WitchBookItemButton）
+                WitchBookItemButton card = s.GetComponentInParent<WitchBookItemButton>();
+                if (card != null)
+                {
+                    if (card._canvasGroup != null && card._canvasGroup.alpha < 0.05f) continue;
+                    cards.Add(s);
+                    continue;
+                }
+
+                // 分页箭头
+                string n = s.gameObject.name ?? "";
+                if (n == "ButtonPrev" || n == "ButtonNext")
+                {
+                    paging.Add(s);
+                    continue;
+                }
+
+                // 页面内控件：只留当前激活页（activePageT）的控件
+                WitchBookPageBase ownerPage = s.GetComponentInParent<WitchBookPageBase>();
+                if (ownerPage != null)
+                {
+                    if (activePageT == null || !s.transform.IsChildOf(activePageT)) continue;
+                    pageActions.Add(s);
+                    continue;
+                }
+
+                pageActions.Add(s);
+            }
+
+            cards.Sort(CompareVisual);
+            paging.Sort(CompareVisual);
+            pageActions.Sort(CompareVisual);
+
+            items.Clear();
+            items.AddRange(cards);
+            items.AddRange(paging);
+            items.AddRange(pageActions);
+            items.AddRange(tabs);
+            items.AddRange(trailing);
         }
 
         /// <summary>关闭/退出/返回类按钮统一放到末尾，避免画廊/存档页一打开就落在「关闭」上。</summary>

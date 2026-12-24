@@ -24,7 +24,7 @@
   <PropertyGroup>
     <AssemblyName>ManosabaA11y</AssemblyName>
     <RootNamespace>ManosabaA11y</RootNamespace>
-    <Version>0.1.1.0</Version>
+    <Version>0.1.1.1</Version>
     <LangVersion>9.0</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -138,6 +138,10 @@
     <!-- 魔女手册页签/按钮的标签在 RebuildableLabel 里（screenshot 2026-10-29 的 44 条未命名控件） -->
     <Reference Include="GigaCreation.Essentials.UI">
       <HintPath>$(InteropDir)\GigaCreation.Essentials.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GigaCreation.Essentials.Localization">
+      <HintPath>$(InteropDir)\GigaCreation.Essentials.Localization.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Elringus.Naninovel.Runtime">

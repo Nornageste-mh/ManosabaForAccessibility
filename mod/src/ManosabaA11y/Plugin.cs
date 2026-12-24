@@ -35,7 +35,7 @@ namespace ManosabaA11y
         /// 版本策略（0.0.0.1 起）：**克制**。只有「玩家能感知到的功能」或
         /// 「实机事故修复」才 +1 最后一段；文档、打包、内部重构不动版本号。
         /// </summary>
-        public const string Version = "0.1.1.0";
+        public const string Version = "0.1.1.1";
 
         public const string DisplayName = "魔法少女ノ魔女裁判 A11y Reader";
 
@@ -1021,10 +1021,7 @@ namespace ManosabaA11y
             catch (Exception e) { A11yHost.Diag("Reader.Tick: " + e.Message); }
             PerfProbe.EndCost("reader");
 
-            // 加载播报（本作点「新游戏」后有明显的黑屏加载段）
-            PerfProbe.BeginCost("ev");
-            try { Evidence.Tick(); } catch (Exception e) { A11yHost.Diag("Evidence: " + e.Message); }
-            PerfProbe.EndCost("ev");
+            // 加载播报（本作点「新游戏」后有明显的黑屏加载段；Evidence.Tick 已在 TickUiNav 中每帧调用一次）
             try { LoadingWatch.Update(); }
             catch (Exception e) { A11yHost.Diag("LoadingWatch: " + e.Message); }
 

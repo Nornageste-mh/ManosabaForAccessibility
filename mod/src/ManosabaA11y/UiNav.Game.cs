@@ -178,6 +178,16 @@ namespace ManosabaA11y
             if (s == null) return "";
             try
             {
+                // 魔女手册底部条目卡片（线索 / 人物 / 地图楼层 / 规定 / 记录）：
+                // 线索与人物卡是纯图标，直接从当前页数据表读本地化名称，不再落成「未命名按钮」。
+                WitchTrials.Views.WitchBookItemButton itemBtn =
+                    s.GetComponentInParent<WitchTrials.Views.WitchBookItemButton>();
+                if (itemBtn != null)
+                {
+                    string itemName = WitchBookHelper.GetItemButtonLabel(itemBtn, null);
+                    if (!string.IsNullOrEmpty(itemName)) return itemName;
+                }
+
                 Transform t = s.transform;
                 for (int depth = 0; t != null && depth < 6; depth++)
                 {

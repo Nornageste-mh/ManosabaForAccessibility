@@ -1,4 +1,4 @@
-# Suite.ps1 —— 《魔法少女ノ魔女裁判》A11Y 模组自动化测试套件
+﻿# Suite.ps1 —— 《魔法少女ノ魔女裁判》A11Y 模组自动化测试套件
 #
 # 为什么不是「跑一遍完整剧情」：剧本 34,836 个文本块 / 79 万字，人工与全流程回放都不现实。
 # 所以我们只测「模块/界面/剧情阶段」是否符合预期：
@@ -238,13 +238,21 @@ $Cases = @(
             param($Game, $Result)
             $ready = Wait-Log -Pattern 'loaded v[0-9.]+ \(IL2CPP' -TimeoutSec 60
             Add-Check $Result '插件加载' $ready.Ok $ready.Line
+            $titleUi = Wait-Log -Pattern 'A11yFocus: ui=CustomUI items=5' -TimeoutSec 90
 
             # 不用 Enter-Story：它在看到 JUMP 已进正片后会补点 3 下，可能把
             # LoadAndPlay 的 4 秒延迟跳转打断（实测停在 Adv01）。
             Focus-Game $Game.Hwnd | Out-Null
             $started = $false
-            for ($i = 0; $i -lt 8; $i++) {
-                $null = Click-Rel $Game.Hwnd 0.220 0.832
+            for ($i = 0; $i -lt 5; $i++) {
+                if ($i -eq 0) {
+                    # 标题首项是读取存档，按 Down -> 新游戏，Enter 进入正片
+                    Send-Key $Game.Hwnd 0x28 320 @() $true
+                    Start-Sleep -Milliseconds 800
+                    Send-Key $Game.Hwnd 0x0D 320
+                } else {
+                    $null = Click-Rel $Game.Hwnd 0.220 0.845
+                }
                 $j = Wait-Log -Pattern 'JUMP 已进正片' -TimeoutSec 25
                 if ($j.Ok) { $started = $true; break }
             }
@@ -260,10 +268,31 @@ $Cases = @(
                 $map = Wait-Log -Pattern 'MAPCHOICE 播报 5 个地点' -TimeoutSec 120
                 Add-Check $Result '地图页播报 5 个允许地点' $map.Ok $map.Line
                 if ($map.Ok) {
-                    Send-Key $Game.Hwnd 0x28 420 @() $true
+                    $Result.Evidence += $map.Line.Trim()
+                    $patch = @(Get-LogMatches 'WitchBookMapAreasPatch: _displayableAreas=(\d+)')
+                    if ($patch.Count -gt 0) {
+                        $mPatch = [regex]::Match($patch[-1], '_displayableAreas=(\d+)')
+                        $cnt = [int]$mPatch.Groups[1].Value
+                        Add-Check $Result 'MapAreasPatch 无重复地点（数量=5）' ($cnt -eq 5) $patch[-1]
+                        $Result.Evidence += $patch[-1].Trim()
+                    }
+                    Add-Check $Result '播报不含旧数字编号（默认关闭）' (-not ($map.Line -match '1、|2、')) $map.Line
+
+                    # End -> 末项（牢房 5/5），Home -> 首项（淋浴房 1/5），Down -> 招待所（2/5）
+                    Send-Key $Game.Hwnd 0x23 420 @() $true   # VK_END
+                    Start-Sleep -Milliseconds 1200
+                    $endFocus = Wait-Log -Pattern 'MAPCHOICE 焦点 -> 牢房 \(5/5\)' -TimeoutSec 20
+                    Add-Check $Result 'End 跳到末项（牢房 5/5）' $endFocus.Ok $endFocus.Line
+
+                    Send-Key $Game.Hwnd 0x24 420 @() $true   # VK_HOME
+                    Start-Sleep -Milliseconds 1200
+                    $homeFocus = Wait-Log -Pattern 'MAPCHOICE 焦点 -> 淋浴房 \(1/5\)' -TimeoutSec 20
+                    Add-Check $Result 'Home 跳回首项（淋浴房 1/5）' $homeFocus.Ok $homeFocus.Line
+
+                    Send-Key $Game.Hwnd 0x28 420 @() $true   # VK_DOWN
                     Start-Sleep -Milliseconds 1400
                     $focus = Wait-Log -Pattern 'MAPCHOICE 焦点 -> 招待所 \(2/5\)' -TimeoutSec 20
-                    Add-Check $Result 'Down 移到招待所' $focus.Ok $focus.Line
+                    Add-Check $Result 'Down 移到招待所 (2/5)' $focus.Ok $focus.Line
 
                     Send-Key $Game.Hwnd 0x0D 420
                     Start-Sleep -Milliseconds 1500
@@ -385,6 +414,100 @@ $Cases = @(
         }
     },
 
+    # ---------------------------------------------------------------- 魔女手册浏览（用最新自动存档临时映射槽1，测完还原）
+    @{
+        Id = 'book.browse'; Title = '魔女手册浏览：不误判地图页 + 焦点导航 + Esc 关闭'; Group = '界面/魔女手册'
+        Env = @{ MANOSABA_A11Y_DIAG = '1' }
+        Timeout = 240
+        Body = {
+            param($Game, $Result)
+            $saveDir = Join-Path $env:USERPROFILE 'AppData\LocalLow\Re,AER\manosaba\Saves_v1'
+            $slot1 = Join-Path $saveDir 'GameSave001.nson'
+            $tempSlot1 = $false
+            if (-not (Test-Path $slot1)) {
+                $manual = Get-ChildItem $saveDir -Filter 'GameSave*.nson' -ErrorAction SilentlyContinue |
+                          Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                if (-not $manual) {
+                    $manual = Get-ChildItem $saveDir -Filter 'GameAutoSave*.nson' -ErrorAction SilentlyContinue |
+                              Sort-Object Length -Descending | Select-Object -First 1
+                }
+                if ($manual) {
+                    Copy-Item $manual.FullName $slot1 -Force
+                    $tempSlot1 = $true
+                }
+            }
+            try {
+                $ready = Wait-Log -Pattern 'loaded v[0-9.]+ \(IL2CPP' -TimeoutSec 60
+                Add-Check $Result '插件加载' $ready.Ok $ready.Line
+                $null = Wait-Log -Pattern 'A11yFocus: ui=CustomUI items=5' -TimeoutSec 90
+
+                # 标题首项就是读取存档 → 回车打开读档页 → 点槽 1 进入已解锁图鉴的正片
+                Focus-Game $Game.Hwnd | Out-Null
+                $load = @{ Ok = $false; Line = '' }
+                for ($i = 1; $i -le 4; $i++) {
+                    if ($i -eq 1) { Send-Key $Game.Hwnd 0x0D 320 }
+                    else { $null = Click-Rel $Game.Hwnd 0.0875 0.845 }
+                    Start-Sleep -Seconds 3
+                    $null = Click-Rel $Game.Hwnd 0.179 0.233
+                    Start-Sleep -Milliseconds 600
+                    $null = Click-Rel $Game.Hwnd 0.179 0.233
+                    $load = Wait-Log -Pattern 'Reader\.Reset: 剧本切换 -> \[Act' -TimeoutSec 25
+                    if ($load.Ok) { break }
+                }
+                Add-Check $Result '读档进入已解锁图鉴的剧情' $load.Ok $load.Line
+                if (-not $load.Ok) {
+                    $Result.Shots += (Shot $Game.Hwnd 'book-browse-fail')
+                    return
+                }
+                Start-Sleep -Seconds 4
+
+                # 打开左上角魔女手册按钮
+                $ann = @{ Ok = $false; Line = '' }
+                for ($i = 1; $i -le 4; $i++) {
+                    $null = Click-Rel $Game.Hwnd 0.055 0.054
+                    $ann = Wait-Log -Pattern 'ScreenAssist: 播报 魔女手册[^\r\n]*' -TimeoutSec 18
+                    if ($ann.Ok) { break }
+                    Start-Sleep -Seconds 2
+                }
+                Add-Check $Result '打开魔女手册自动播报' $ann.Ok $ann.Line
+                if (-not $ann.Ok) {
+                    $Result.Shots += (Shot $Game.Hwnd 'book-browse-fail')
+                    return
+                }
+                $Result.Evidence += $ann.Line.Trim()
+
+                Add-Check $Result '播报含结构化分类页名' ($ann.Line -match '魔女手册，(线索页|人物页|地图页|规定页|记录页)。') $ann.Line
+                $falseMap = @(Get-LogMatches 'MAPCHOICE 播报 \d+ 个地点')
+                Add-Check $Result '浏览态未误触发地图选点' ($falseMap.Count -eq 0) ("命中 " + $falseMap.Count)
+
+                # A11yFocus 接管 WitchBookUi，按 Down 移动焦点
+                $wbUi = Wait-Log -Pattern 'A11yFocus: ui=WitchBookUi items=(\d+)' -TimeoutSec 20
+                Add-Check $Result 'A11yFocus 识别 WitchBookUi' $wbUi.Ok $wbUi.Line
+                if ($wbUi.Ok) {
+                    $Result.Evidence += $wbUi.Line.Trim()
+                    Send-Key $Game.Hwnd 0x28 320 @() $true   # VK_DOWN
+                    Start-Sleep -Milliseconds 1400
+                    $sels = @(Get-LogMatches 'A11yFocus: sel -> [^\r\n]+')
+                    Add-Check $Result 'Down 移动手册焦点' ($sels.Count -ge 2) ("焦点记录数=" + $sels.Count)
+                    if ($sels.Count -gt 0) { $Result.Evidence += $sels[-1].Trim() }
+                }
+
+                $Result.Shots += (Shot $Game.Hwnd 'book-browse')
+
+                # Esc 关闭魔女手册
+                Send-Key $Game.Hwnd 0x1B 320   # VK_ESCAPE
+                Start-Sleep -Milliseconds 1500
+                $esc = Wait-Log -Pattern 'ScreenAssist: Esc 关闭 魔女手册' -TimeoutSec 20
+                Add-Check $Result 'Esc 关闭魔女手册' $esc.Ok $esc.Line
+                if ($esc.Ok) { $Result.Evidence += $esc.Line.Trim() }
+            } finally {
+                if ($tempSlot1 -and (Test-Path $slot1)) {
+                    Remove-Item $slot1 -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    },
+
     # ---------------------------------------------------------------- 整页界面层
     @{
         # 为什么用「读取存档」而不是「新游戏」：存档槽 1 直接落在第 1 章 Adv18，
@@ -423,7 +546,7 @@ $Cases = @(
             }
             Add-Check $Result '打开手册自动播报' $ann.Ok $ann.Line
             if ($ann.Ok) {
-                Add-Check $Result '播报含页签名' ($ann.Line -match '页签。内容：') $ann.Line
+                Add-Check $Result '播报含正确分类页名' ($ann.Line -match '魔女手册，(线索页|人物页|地图页|规定页|记录页)。') $ann.Line
                 $Result.Evidence += $ann.Line.Trim()
             }
             $Result.Shots += (Shot $Game.Hwnd 'book-assist')

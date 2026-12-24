@@ -1,4 +1,4 @@
-# Harness.ps1 —— 自动化测试套件的公共设施（启动游戏、驱动输入、读日志、断言、出报告）
+﻿# Harness.ps1 —— 自动化测试套件的公共设施（启动游戏、驱动输入、读日志、断言、出报告）
 #
 # 约定：
 #   * 每个用例都是独立进程生命周期（启动 → 操作 → 断言 → 杀进程），失败不污染下一个用例。
@@ -147,8 +147,17 @@ function Start-Game {
     }
 
     foreach ($k in $Env.Keys) { Set-Item -Path "Env:$k" -Value $Env[$k] }
+    # 直接启动 manosaba.exe 会触发 SteamAPI.RestartAppIfNecessary 重启子进程，
+    # 且子进程会因 DOORSTOP_INITIALIZED 继承而跳过 BepInEx/coreclr 加载。
+    # 优先通过官方 steam.exe -applaunch 3101040 启动，保证 BepInEx 稳定加载。
+    $steamRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $script:GameDir))
+    $steamExe = Join-Path $steamRoot 'steam.exe'
     $exe = Join-Path $script:GameDir 'manosaba.exe'
-    $p = Start-Process $exe -WorkingDirectory $script:GameDir -PassThru
+    if (Test-Path $steamExe) {
+        $p = Start-Process $steamExe -ArgumentList '-applaunch 3101040' -PassThru
+    } else {
+        $p = Start-Process $exe -WorkingDirectory $script:GameDir -PassThru
+    }
     if ($ReadySeconds -gt 0) { Start-Sleep -Seconds $ReadySeconds }
 
     # 本机首次启动 + IL2CPP 初始化常 60–110 秒，30 秒窗口会假失败。
@@ -157,7 +166,7 @@ function Start-Game {
     # 所以不能只按 $p.Id 找；每轮扫描所有 manosaba 进程。
     $hwnd = [IntPtr]::Zero
     for ($i = 0; $i -lt 240; $i++) {
-        $candidates = @($p) + @(Get-Process manosaba -ErrorAction SilentlyContinue)
+        $candidates = @(Get-Process manosaba -ErrorAction SilentlyContinue)
         foreach ($cand in $candidates) {
             if ($cand -eq $null) { continue }
             $hwnd = [TestHarness.W32]::FindGameWindow($cand.Id)
@@ -175,7 +184,11 @@ function Start-Game {
 
 function Stop-Game {
     param($Game)
-    try { if ($Game -and $Game.Process -and -not $Game.Process.HasExited) { $Game.Process.Kill() } } catch { }
+    try {
+        foreach ($proc in @(Get-Process manosaba -ErrorAction SilentlyContinue)) {
+            try { $proc.Kill() } catch { }
+        }
+    } catch { }
     if ($script:SelfTestTrigger -and (Test-Path $script:SelfTestTrigger)) {
         Remove-Item $script:SelfTestTrigger -Force -ErrorAction SilentlyContinue
     }
@@ -184,7 +197,7 @@ function Stop-Game {
     }
     $script:SelfTestTrigger = $null
     $script:JumpTrigger = $null
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Milliseconds 1200
 }
 
 # ---------------------------------------------------------------- 输入

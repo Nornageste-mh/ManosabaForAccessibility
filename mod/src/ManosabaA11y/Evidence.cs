@@ -1,6 +1,8 @@
 using System;
 using System.Text;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace ManosabaA11y
@@ -23,6 +25,12 @@ namespace ManosabaA11y
     internal static class Evidence
     {
         internal static bool IsMode { get; private set; }
+
+        /// <summary>证物出示模式或确认对话框正在接管键盘方向键/回车。</summary>
+        internal static bool IsChoosing
+        {
+            get { try { return _dialogOpen || ((IsMode || _gateCached || Plugin.TestEvForce) && _items.Count > 0); } catch { return false; } }
+        }
 
         private static WitchTrials.Models.WitchTrialsNaninovelManager _mgr;
         private static bool _warnedMgr;
@@ -405,6 +413,10 @@ namespace ManosabaA11y
         private static readonly System.Collections.Generic.Dictionary<int, string> _nameCache =
             new System.Collections.Generic.Dictionary<int, string>();
         private static int _selectedIndex;
+        private static int _focusIndex;
+        private static int _dialogFocus;
+        private static bool _dialogOpen;
+        private static int _lastKeyFrame = -1;
         private static int _enumIndex = -1;
         private static float _enumAt;
         private static readonly System.Collections.Generic.List<WitchTrials.Views.WitchBookItemButton> _enumCands =
@@ -423,11 +435,14 @@ namespace ManosabaA11y
             if (_items.Count > 0) _items.Clear();
             _announcedKey = "";
             _dialogKey = "";
+            _dialogOpen = false;
+            _dialogFocus = 0;
             _page = 0;
             _clickPresentAt = 0f;
             _presentClicked = false;
             _enumIndex = -1;
             _selectedIndex = 0;
+            _focusIndex = 0;
             _enumCands.Clear();
             _enumNames.Clear();
         }
@@ -436,10 +451,10 @@ namespace ManosabaA11y
         {
             float now = Time.unscaledTime;
 
-            // 1) 确认对话框：出现时优先念它，并且此时不再念线索列表
+            // 1) 确认对话框：出现时优先念它并接管上下/回车，此时不再念线索列表
             if (HandleDialog(now)) return;
 
-            // 2) 扫描当前页可见的线索卡（0.5s 一次，6 FPS 下够用）
+            // 2) 扫描当前页可见的条目卡
             if (now >= _nextScan)
             {
                 _nextScan = now + 0.5f;
@@ -448,11 +463,14 @@ namespace ManosabaA11y
 
             if (_items.Count == 0) return;
 
-            // 3) 名字缺（证物卡是纯图标）→ 先把名字枚举出来，再播报
+            // 3) 若 WitchBookHelper 直接取名失败才回退到旧枚举路径
             if (_enumIndex >= 0) { EnumStep(now); return; }
             if (NeedsNames()) { StartEnum(); return; }
 
-            // 4) 内容变了才播报（避免每帧重复念）
+            if (_focusIndex < 0) _focusIndex = 0;
+            if (_focusIndex >= _items.Count) _focusIndex = _items.Count - 1;
+
+            // 4) 内容变了才播报
             string key = Key();
             if (key != _announcedKey)
             {
@@ -460,49 +478,85 @@ namespace ManosabaA11y
                 Announce();
             }
 
-            // 4) 数字键选择（翻页时按页码偏移）
-            int firstOnPage = _page * PageSize;
-            for (int i = 1; i <= PageSize && firstOnPage + i <= _items.Count; i++)
+            // 5) 方向键在全部证物卡间无缝移动（并选中该卡以更新游戏 _currentItemId），回车出示
+            if (FocusGate.CanReadChoiceKeys() && _lastKeyFrame != Time.frameCount)
             {
-                if (!FocusGate.CanReadChoiceKeys()) continue;
-                if (!Tapped(KeyCode.Alpha0 + i) && !Tapped(KeyCode.Keypad0 + i)) continue;
-                Activate(firstOnPage + i);
-                return;
-            }
-
-            // 5) 翻页（超过 9 件时；按钮先选卡，所以用 < > 太冷僻，这里用 PageUp/PageDown）
-            if (_items.Count > PageSize)
-            {
-                int pages = (_items.Count + PageSize - 1) / PageSize;
-                if (KeyEdge.Pressed(KeyCode.PageDown))
+                if (PressedUp())
                 {
-                    _page = (_page + 1) % pages;
-                    _announcedKey = "";
-                    Repeat.Say("第 " + (_page + 1) + " 页，共 " + pages + " 页。", true);
+                    _lastKeyFrame = Time.frameCount;
+                    _focusIndex = (_focusIndex - 1 + _items.Count) % _items.Count;
+                    SelectFocusedItem();
+                    return;
                 }
-                else if (KeyEdge.Pressed(KeyCode.PageUp))
+                if (PressedDown())
                 {
-                    _page = (_page + pages - 1) % pages;
-                    _announcedKey = "";
-                    Repeat.Say("第 " + (_page + 1) + " 页，共 " + pages + " 页。", true);
+                    _lastKeyFrame = Time.frameCount;
+                    _focusIndex = (_focusIndex + 1) % _items.Count;
+                    SelectFocusedItem();
+                    return;
                 }
-            }
-
-            // 4.6) 回车 / 空格 → 出示当前选中的证物（由玩家自己触发，我们不代劳）
-            if (Tapped(KeyCode.Return) || Tapped(KeyCode.KeypadEnter) || Tapped(KeyCode.Space))
-            {
-                if (_selectedIndex > 0)
+                if (PressedHome())
                 {
+                    _lastKeyFrame = Time.frameCount;
+                    _focusIndex = 0;
+                    SelectFocusedItem();
+                    return;
+                }
+                if (PressedEnd())
+                {
+                    _lastKeyFrame = Time.frameCount;
+                    _focusIndex = _items.Count - 1;
+                    SelectFocusedItem();
+                    return;
+                }
+                if (PressedSubmit())
+                {
+                    _lastKeyFrame = Time.frameCount;
+                    if (_selectedIndex <= 0 && _items.Count > 0)
+                    {
+                        // 还没手动选过时，先确保当前焦点卡已选中
+                        Item cur = _items[_focusIndex];
+                        _selectedIndex = _focusIndex + 1;
+                        ClickButton(cur.Btn != null ? cur.Btn._button : null);
+                    }
                     _presentClicked = false;
                     ClickPresentButton();
                     return;
                 }
-                Repeat.Say("请先用数字键选一件证物。");
-                return;
             }
 
-            // 6) 测试钩子（MANOSABA_A11Y_TEST_EVPICK=1）：播报 → 6 秒后自动选第 1 件 →
-            //    再 6 秒后模拟「回车出示」。只在测试里用，正式游玩必须由玩家自己按回车。
+            // 6) 旧数字键兼容路径（默认关闭，遵守 Framework X7）
+            if (HotkeysEnabled() && FocusGate.CanReadChoiceKeys())
+            {
+                int firstOnPage = _page * PageSize;
+                for (int i = 1; i <= PageSize && firstOnPage + i <= _items.Count; i++)
+                {
+                    if (!Tapped(KeyCode.Alpha0 + i) && !Tapped(KeyCode.Keypad0 + i)) continue;
+                    _focusIndex = firstOnPage + i - 1;
+                    Activate(firstOnPage + i);
+                    return;
+                }
+                if (_items.Count > PageSize)
+                {
+                    int pages = (_items.Count + PageSize - 1) / PageSize;
+                    if (KeyEdge.Pressed(KeyCode.PageDown))
+                    {
+                        _page = (_page + 1) % pages;
+                        _focusIndex = _page * PageSize;
+                        _announcedKey = "";
+                        Repeat.Say("第 " + (_page + 1) + " 页，共 " + pages + " 页。", true);
+                    }
+                    else if (KeyEdge.Pressed(KeyCode.PageUp))
+                    {
+                        _page = (_page + pages - 1) % pages;
+                        _focusIndex = _page * PageSize;
+                        _announcedKey = "";
+                        Repeat.Say("第 " + (_page + 1) + " 页，共 " + pages + " 页。", true);
+                    }
+                }
+            }
+
+            // 7) 测试钩子（MANOSABA_A11Y_TEST_EVPICK=1）
             if (Plugin.TestEvPick && _announcedKey.Length > 0)
             {
                 if (_selectedIndex == 0)
@@ -531,70 +585,27 @@ namespace ManosabaA11y
             }
         }
 
-        /// <summary>手册是否处在「选证物」态（被命令限制成只剩证物页）。</summary>
+        private static void SelectFocusedItem()
+        {
+            if (_focusIndex < 0 || _focusIndex >= _items.Count) return;
+            Item e = _items[_focusIndex];
+            _selectedIndex = _focusIndex + 1;
+            ClickButton(e.Btn != null ? e.Btn._button : null);
+            string line = e.Name + "。" + (_focusIndex + 1) + " / " + _items.Count;
+            A11yHost.Diag("EVIDENCE 焦点 -> " + line);
+            Repeat.Say(line, true);
+            Reader.Remember(line);
+        }
+
+        /// <summary>手册是否处在「选证物」态（委托给 WitchBookHelper，不再硬编码 Page_Clues.activeInHierarchy）。</summary>
         private static bool BookIsEvidenceMode()
         {
             try
             {
-                var uis = Resources.FindObjectsOfTypeAll<WitchTrials.Views.WitchBookUi>();
-                for (int i = 0; i < uis.Length; i++)
-                {
-                    var ui = uis[i];
-                    if (ui == null || ui.gameObject == null || !ui.gameObject.activeInHierarchy) continue;
-                    // 不要用 UiVis.Visible 判整本手册：选证物时弹出的确认对话框是一层全屏遮罩
-                    // （`blocksRaycasts`/`interactable` 被改），UiVis 会把底下的手册判成「隐藏」，
-                    // 于是整个交互层停摆——ev9 实测：对话框出现后连日志都不再输出。
-                    WitchTrials.Views.WitchBookScreen scr = null;
-                    try { scr = ui._witchBookScreen; } catch (Exception) { }
-                    if (scr == null) continue;
-                    // 必须「允许类别里包含 Clue」才算选证物态：
-                    // 地图选择（@choiceMapArea）也会把手册限制成只剩地图页，
-                    // 那时 RestrictionCategories 也是非空的——只看「非空」会把地图选择
-                    // 误判成选证物，读屏就会在地图上念「请出示证据」（实机 tri2 日志里
-                    // catN=1 与 areaN=1 同时出现，说明两类限制会并存）。
-                    int catN = -1;
-                    try
-                    {
-                        var cats = scr.RestrictionCategories;
-                        var lst = cats == null ? null
-                            : cats.TryCast<Il2CppSystem.Collections.Generic.List<WitchTrials.Models.WitchBookCategory>>();
-                        if (lst != null)
-                        {
-                            catN = lst.Count;
-                        }
-                    }
-                    catch (Exception) { }
-                    // 用「线索页（Page_Clues）是否处于激活」来区分证物选择与地图选择：
-                    // 选证物时手册被限制成只剩证物页，地图选择时只剩地图页。
-                    // （实机 ev12：只要求「类别里有 Clue」会把真正的选证物也挡掉 —— 游戏给的
-                    //  RestrictionCategories 并不总是 Clue，所以改成看页面。）
-                    bool cluePageActive = false;
-                    try
-                    {
-                        Transform cluePage = FindByName(ui.transform, "Page_Clues", 6);
-                        cluePageActive = cluePage != null && cluePage.gameObject != null
-                                         && cluePage.gameObject.activeInHierarchy;
-                    }
-                    catch (Exception) { }
-                    if (catN < 1 || !cluePageActive) continue;
-
-                    // 地图限制非空 = 正在进行「选择地点」，交给 MapChoice，别抢
-                    int areaN = -1;
-                    try
-                    {
-                        var areas = scr.RestrictionAreas;
-                        var al = areas == null ? null
-                            : areas.TryCast<Il2CppSystem.Collections.Generic.List<WitchTrials.Models.MapAreaKind>>();
-                        if (al != null) areaN = al.Count;
-                    }
-                    catch (Exception) { }
-                    if (areaN > 0) continue;
-
-                    return true;
-                }
+                WitchTrials.Views.WitchBookUi ui = WitchBookHelper.FindActiveBookUi();
+                return WitchBookHelper.IsEvidenceMode(ui);
             }
-            catch (Exception) { }
-            return false;
+            catch (Exception) { return false; }
         }
 
         /// <summary>卡片上有没有字：没有就得靠枚举（点一张、读页面标题）。</summary>
@@ -813,6 +824,10 @@ namespace ManosabaA11y
         {
             try
             {
+                // 优先直接从 WitchBookHelper 读游戏数据表里的本地化名称（零延迟、无需逐卡点击枚举）
+                string fromBook = WitchBookHelper.GetItemButtonLabel(it, null);
+                if (!string.IsNullOrEmpty(fromBook)) return fromBook;
+
                 string fromLabel = CleanText(SafeLabel(it));
                 if (!string.IsNullOrEmpty(fromLabel)) return fromLabel;
                 var tmps = it.GetComponentsInChildren<TMPro.TextMeshProUGUI>(true);
@@ -846,19 +861,21 @@ namespace ManosabaA11y
 
         private static void Announce()
         {
-            int first = _page * PageSize;
-            int n = 0;
-            while (n < PageSize && first + n < _items.Count) n++;
+            if (_items.Count == 0) return;
+            if (_focusIndex < 0 || _focusIndex >= _items.Count) _focusIndex = 0;
+
+            bool useNums = HotkeysEnabled();
             StringBuilder sb = new StringBuilder();
-            sb.Append("请出示证据。可选的证物共 ").Append(_items.Count).Append(" 件");
-            if (_page > 0 || _items.Count > PageSize) sb.Append("（第 ").Append(_page + 1).Append(" 页）");
-            sb.Append("：");
-            for (int i = 0; i < n; i++)
+            sb.Append("请出示证据。可选证物共 ").Append(_items.Count).Append(" 件：");
+            for (int i = 0; i < _items.Count; i++)
             {
-                sb.Append(i + 1).Append('、').Append(_items[first + i].Name).Append('。');
+                if (i > 0) sb.Append("、");
+                if (useNums && i < PageSize) sb.Append(i + 1).Append(' ');
+                sb.Append(_items[i].Name);
             }
-            if (_items.Count > PageSize) sb.Append("用 PageUp 或 PageDown 翻页。");
-            sb.Append("按数字键选择。");
+            sb.Append("。用上下方向键选择，按回车出示。当前：")
+              .Append(_items[_focusIndex].Name).Append("。")
+              .Append(_focusIndex + 1).Append(" / ").Append(_items.Count);
             string line = sb.ToString();
             A11yHost.Diag("EVIDENCE 播报: " + line);
             Repeat.Say(line, true);
@@ -915,7 +932,7 @@ namespace ManosabaA11y
             catch (Exception e) { A11yHost.Diag("EVIDENCE 点出示失败: " + e.Message); }
         }
 
-        /// <summary>调用按钮自己的 onClick；不合成鼠标坐标、不伪造输入。</summary>
+        /// <summary>调用按钮自己的事件链（优先 pointerClickHandler，再回退 onClick.Invoke）；不合成鼠标坐标。</summary>
         private static bool ClickButton(Selectable sel)
         {
             if (sel == null) return false;
@@ -926,6 +943,18 @@ namespace ManosabaA11y
                     A11yHost.Diag("EVIDENCE 点击跳过：不可交互 name=" + sel.name);
                     return false;
                 }
+                EventSystem es = EventSystem.current;
+                if (es != null && sel.gameObject != null)
+                {
+                    var ped = new PointerEventData(es);
+                    ped.button = PointerEventData.InputButton.Left;
+                    ped.clickCount = 1;
+                    if (ExecuteEvents.Execute(sel.gameObject, ped, ExecuteEvents.pointerClickHandler))
+                    {
+                        A11yHost.Diag("EVIDENCE 派发 pointerClick name=" + sel.name);
+                        return true;
+                    }
+                }
                 UnityEngine.UI.Button button = sel.TryCast<UnityEngine.UI.Button>();
                 if (button == null) { A11yHost.Diag("EVIDENCE 点击失败：不是 Button"); return false; }
                 button.onClick.Invoke();
@@ -935,7 +964,7 @@ namespace ManosabaA11y
             catch (Exception e) { A11yHost.Diag("EVIDENCE.ClickButton: " + e.Message); return false; }
         }
 
-        /// <summary>确认对话框（「确定要出示这件证物吗？」）：念内容 + 按钮，数字键点。</summary>
+        /// <summary>确认对话框（「确定要出示这件证物吗？」）：上下方向键切换选项、回车确认（兼容旧数字键）。</summary>
         private static bool HandleDialog(float now)
         {
             try
@@ -953,27 +982,33 @@ namespace ManosabaA11y
                         : resp.TryCast<Il2CppSystem.Collections.Generic.List<GigaCreation.Essentials.Ui.RebuildableButton>>();
                     if (lst == null || lst.Count == 0) continue;
 
+                    _dialogOpen = true;
+                    if (_dialogFocus < 0 || _dialogFocus >= lst.Count) _dialogFocus = 0;
+
                     string msg = DialogText(d);
                     string key = msg + "|" + lst.Count;
                     if (key != _dialogKey)
                     {
                         _dialogKey = key;
+                        _dialogFocus = 0;
                         StringBuilder sb = new StringBuilder();
                         if (!string.IsNullOrEmpty(msg)) sb.Append(msg).Append('。');
                         for (int k = 0; k < lst.Count; k++)
                         {
                             string t = ButtonText(lst[k]);
-                            sb.Append(k + 1).Append('、').Append(string.IsNullOrEmpty(t) ? "确定" : t).Append('。');
+                            if (k > 0) sb.Append("、");
+                            sb.Append(string.IsNullOrEmpty(t) ? "确定" : t);
                         }
-                        sb.Append("按数字键选择。");
+                        sb.Append("。上下方向键选择，回车确认。当前：")
+                          .Append(string.IsNullOrEmpty(ButtonText(lst[_dialogFocus])) ? "确定" : ButtonText(lst[_dialogFocus]))
+                          .Append("。").Append(_dialogFocus + 1).Append(" / ").Append(lst.Count);
                         string line = sb.ToString();
                         A11yHost.Diag("EVIDENCE 对话框: " + line);
                         Repeat.Say(line, true);
                         Reader.Remember(line);
                     }
 
-                    // 测试钩子（MANOSABA_A11Y_TEST_EVYES=1）：5 秒后自动按最后一个按钮（「是」）。
-                    // 只用于自动化验收；正式游玩必须由玩家自己选，绝不能代答。
+                    // 测试钩子（MANOSABA_A11Y_TEST_EVYES=1）
                     if (Plugin.TestEvYes)
                     {
                         if (_dialogAt <= 0f) _dialogAt = now + 5f;
@@ -984,26 +1019,107 @@ namespace ManosabaA11y
                             A11yHost.Diag("EVIDENCE 测试钩子：自动按对话框最后一个按钮");
                             if (rb2 != null) { try { ClickButton(rb2._uiButton); } catch (Exception) { } }
                             _dialogKey = "";
+                            _dialogOpen = false;
                             return true;
                         }
                     }
 
-                    for (int k = 1; k <= lst.Count && k <= PageSize; k++)
+                    if (FocusGate.CanReadChoiceKeys() && _lastKeyFrame != Time.frameCount)
                     {
-                        if (!FocusGate.CanReadChoiceKeys()) continue;
-                        if (!Tapped(KeyCode.Alpha0 + k) && !Tapped(KeyCode.Keypad0 + k)) continue;
-                        var rb = lst[k - 1];
-                        A11yHost.Diag("EVIDENCE 对话框数字键 " + k);
-                        if (rb != null) { try { ClickButton(rb._uiButton); } catch (Exception) { } }
-                        _dialogKey = "";
-                        return true;
+                        if (PressedUp())
+                        {
+                            _lastKeyFrame = Time.frameCount;
+                            _dialogFocus = (_dialogFocus - 1 + lst.Count) % lst.Count;
+                            string t = ButtonText(lst[_dialogFocus]);
+                            Repeat.Say((string.IsNullOrEmpty(t) ? "确定" : t) + "。" + (_dialogFocus + 1) + " / " + lst.Count, true);
+                            return true;
+                        }
+                        if (PressedDown())
+                        {
+                            _lastKeyFrame = Time.frameCount;
+                            _dialogFocus = (_dialogFocus + 1) % lst.Count;
+                            string t = ButtonText(lst[_dialogFocus]);
+                            Repeat.Say((string.IsNullOrEmpty(t) ? "确定" : t) + "。" + (_dialogFocus + 1) + " / " + lst.Count, true);
+                            return true;
+                        }
+                        if (PressedSubmit())
+                        {
+                            _lastKeyFrame = Time.frameCount;
+                            var rb = lst[_dialogFocus];
+                            A11yHost.Diag("EVIDENCE 对话框回车 -> " + _dialogFocus);
+                            if (rb != null) { try { ClickButton(rb._uiButton); } catch (Exception) { } }
+                            _dialogKey = "";
+                            _dialogOpen = false;
+                            return true;
+                        }
+                    }
+
+                    if (HotkeysEnabled() && FocusGate.CanReadChoiceKeys())
+                    {
+                        for (int k = 1; k <= lst.Count && k <= PageSize; k++)
+                        {
+                            if (!Tapped(KeyCode.Alpha0 + k) && !Tapped(KeyCode.Keypad0 + k)) continue;
+                            var rb = lst[k - 1];
+                            A11yHost.Diag("EVIDENCE 对话框数字键 " + k);
+                            if (rb != null) { try { ClickButton(rb._uiButton); } catch (Exception) { } }
+                            _dialogKey = "";
+                            _dialogOpen = false;
+                            return true;
+                        }
                     }
                     return true;
                 }
                 _dialogKey = "";
+                _dialogOpen = false;
             }
             catch (Exception e) { A11yHost.Diag("EVIDENCE 对话框: " + e.Message); }
             return false;
+        }
+
+        private static bool HotkeysEnabled()
+        {
+            try { return Plugin.CfgChoiceHotkeys != null && Plugin.CfgChoiceHotkeys.Value; }
+            catch { return false; }
+        }
+
+        private static bool PressedUp()
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb != null) return kb.upArrowKey.wasPressedThisFrame;
+            return KeyEdge.Pressed(KeyCode.UpArrow);
+        }
+
+        private static bool PressedDown()
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb != null) return kb.downArrowKey.wasPressedThisFrame;
+            return KeyEdge.Pressed(KeyCode.DownArrow);
+        }
+
+        private static bool PressedHome()
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb != null) return kb.homeKey.wasPressedThisFrame;
+            return KeyEdge.Pressed(KeyCode.Home);
+        }
+
+        private static bool PressedEnd()
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb != null) return kb.endKey.wasPressedThisFrame;
+            return KeyEdge.Pressed(KeyCode.End);
+        }
+
+        private static bool PressedSubmit()
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb != null)
+                return kb.enterKey.wasPressedThisFrame
+                    || kb.numpadEnterKey.wasPressedThisFrame
+                    || kb.spaceKey.wasPressedThisFrame;
+            return KeyEdge.Pressed(KeyCode.Return)
+                || KeyEdge.Pressed(KeyCode.KeypadEnter)
+                || KeyEdge.Pressed(KeyCode.Space);
         }
 
         private static string DialogText(GigaCreation.Essentials.Ui.RebuildableDialog d)

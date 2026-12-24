@@ -98,7 +98,57 @@ namespace ManosabaA11y
             CheckWiring();
             CheckScriptIndex();
             CheckLowPerf();
+            CheckWitchBookAndMap();
             Summary();
+        }
+
+        // ---------------------------------------------------------------- 魔女手册与地图
+        private static void CheckWitchBookAndMap()
+        {
+            // 1) 五大分类标题映射
+            Check("witchbook.分类-线索", WitchBookHelper.CategoryTitle(WitchTrials.Models.WitchBookCategory.Clue) == "线索页");
+            Check("witchbook.分类-人物", WitchBookHelper.CategoryTitle(WitchTrials.Models.WitchBookCategory.Profile) == "人物页");
+            Check("witchbook.分类-地图", WitchBookHelper.CategoryTitle(WitchTrials.Models.WitchBookCategory.Map) == "地图页");
+            Check("witchbook.分类-规定", WitchBookHelper.CategoryTitle(WitchTrials.Models.WitchBookCategory.Rule) == "规定页");
+            Check("witchbook.分类-记录", WitchBookHelper.CategoryTitle(WitchTrials.Models.WitchBookCategory.Note) == "记录页");
+
+            // 2) CleanInline：楼层名 <br> 不能变成逗号，富文本标签必须清干净
+            string f = WitchBookHelper.CleanInline("地下<br>1F");
+            Check("witchbook.CleanInline楼层连读", f == "地下1F", "实际=" + f);
+            string a = WitchBookHelper.CleanInline("<cspace=-0.2em>医务室</cspace>");
+            Check("witchbook.CleanInline去标签", a == "医务室", "实际=" + a);
+
+            // 3) CleanBlock：段落清洗不残留标签
+            string blk = WitchBookHelper.CleanBlock("第一句。<br>第二句。");
+            Check("witchbook.CleanBlock去br", blk.IndexOf("<br>", StringComparison.Ordinal) < 0 && blk.Contains("第一句") && blk.Contains("第二句"), "实际=" + blk);
+
+            // 4) 空输入不崩
+            bool nullSafe = true;
+            try
+            {
+                if (WitchBookHelper.IsEvidenceMode(null)) nullSafe = false;
+                if (WitchBookHelper.IsMapPageActive(null)) nullSafe = false;
+                if (WitchBookHelper.GetActiveMapFloor(null) != null) nullSafe = false;
+                if (WitchBookHelper.GetItemButtonLabel(null, null) != "") nullSafe = false;
+                if (WitchBookHelper.GetBrowseMapAreasText(null) != "") nullSafe = false;
+            }
+            catch { nullSafe = false; }
+            Check("witchbook.空输入安全", nullSafe);
+
+            // 5) 楼层容器名与地点名映射
+            Check("map.楼层F1_1", UiNav.FloorNameOf("F1_1") == "1F", UiNav.FloorNameOf("F1_1"));
+            Check("map.楼层F2_1", UiNav.FloorNameOf("F2_1") == "2F", UiNav.FloorNameOf("F2_1"));
+            Check("map.楼层F2_2", UiNav.FloorNameOf("F2_2") == "2F", UiNav.FloorNameOf("F2_2"));
+            Check("map.楼层B1_1", UiNav.FloorNameOf("B1_1") == "地下1F", UiNav.FloorNameOf("B1_1"));
+            Check("map.Blueprint忽略", UiNav.FloorNameOf("Blueprint_1") == "", UiNav.FloorNameOf("Blueprint_1"));
+            Check("map.地点招待所", UiNav.AreaNameOf("FrontGuesthouse") == "招待所", UiNav.AreaNameOf("FrontGuesthouse"));
+            Check("map.地点娱乐室", UiNav.AreaNameOf("RecreationRoom") == "娱乐室", UiNav.AreaNameOf("RecreationRoom"));
+            Check("map.地点牢房", UiNav.AreaNameOf("BasementHallway") == "牢房", UiNav.AreaNameOf("BasementHallway"));
+
+            // 6) 标题界面下手册/地图/证物状态绝不能误激活
+            Check("witchbook.标题态不误激活",
+                !MapChoice.IsChoosing && !MapChoice.HasChoice && !Evidence.IsChoosing && !ScreenAssist.MapVisible,
+                "map=" + MapChoice.IsChoosing + " ev=" + Evidence.IsChoosing + " vis=" + ScreenAssist.MapVisible);
         }
 
         // ---------------------------------------------------------------- 剧本索引（剧情跳转菜单）

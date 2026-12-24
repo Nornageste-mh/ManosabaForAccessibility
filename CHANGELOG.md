@@ -6,7 +6,7 @@
 
 ## 版本方案
 
-- 版本号是**纯数字四段**（`System.Version`）：当前 `0.1.1.0`。带字母的版本号会让
+- 版本号是**纯数字四段**（`System.Version`）：当前 `0.1.1.1`。带字母的版本号会让
   BepInEx **静默跳过整个插件**（日志只有一行 Warning）。
 - **升版克制**（按项目要求）：只有「玩家能感知的新功能」或「实机事故修复」才 +1 最后一段；
   纯文档、纯打包、纯内部重构一律不动版本号。`0.0.0.1 → 0.0.0.2` 这种小步走是正常节奏，
@@ -18,6 +18,30 @@
 - 发布 tag 写 `v<版本>`，例如 `v0.0.0.1`。
 
 ## 版本清单
+
+### v0.1.1.1（修复魔女手册、地图浏览/选点与证物出示适配）
+
+**现象（旧实现缺陷）**：
+- 魔女手册 5 个页面常驻 active、靠 `WitchBookPageBase._canvas.enabled` 切换显示；旧 `ScreenAssist` 用 `Page_Maps.activeInHierarchy` 判定，导致打开线索/人物/规定/记录页全部被误判为地图页。
+- 地图浏览态切楼层分支位于 `if (_entries.Count == 0) return;` 之后属于死代码，`CollectMapAreas` 又未查 `MapFloor._canvas.enabled`，切层后永远只读 1F。
+- `WitchBookMapAreasPatch` 全量扫子树会把多版本楼层（如 `F2_1`/`F2_2`）重复写进 `_displayableAreas`；`MapChoice` 受 9 项旧分页限制且关闭数字键后仍播报假编号。
+- `A11yFocus` 未对 `WitchBookUi` 做分页过滤和排序；线索/人物等纯图标卡片（`WitchBookItemButton`）缺少名称被静默丢弃。
+- `Plugin.cs` 每帧重复调用两次 `Evidence.Tick()`；`Evidence.cs` 硬编码 `Page_Clues.activeInHierarchy`，靠 0.55 秒逐卡模拟点击抓取标题且仅支持数字键。
+- `MapChoice`/`Evidence` 的 `Keyboard.current || KeyEdge` 短路写法在长按方向键时触发二次移动。
+
+**怎么修**：
+1. 新增 `WitchBookHelper.cs`（并引用 `GigaCreation.Essentials.Localization.dll`）：统一按 `WitchBookScreen._pageDataMap` + `_canvas.enabled` 判定当前页、按 `MapFloor._canvas.enabled` 判定当前楼层；结构化读取 5 类页面完整标题与正文（无 260 字截断）；直接从 `_itemButtons` + `_displayableItemMaps` 零延迟解析图标卡本地化名称。
+2. 修复 `WitchBookMapAreasPatch.cs`：保留游戏已填的非空 `_displayableAreas`；为空时优先按 `GetDisplayableIdVersionPairs()` + `MapFloor.IsMatch()` 仅从生效版本楼层收集并按 `AreaKind` 去重。
+3. 重写 `MapChoice.cs` 与 `ScreenAssist.cs`：选点态优先遍历 `MapPage._displayableAreas` 保证实例一致；上下键无缝遍历全部地点并补 `Home`/`End`；修复地图浏览态 `PageUp`/`PageDown` 切楼层并立即播报；朗读内容写入重读缓冲（`=` 可重听）；修复方向键短路双触发。
+4. 更新 `A11yFocus.cs` 与 `UiNav.Game.cs`：为 `WitchBookUi` 增加专用过滤与排序（底部卡片 → 翻页键 → 当前页动作 → 可见页签 → 关闭按钮），接入 `WitchBookHelper.GetItemButtonLabel`，提交后立刻重扫与播报。
+5. 修复 `Evidence.cs` 与 `Plugin.cs`：移除重复 `Evidence.Tick()`；证物选择与确认框补齐上下方向键 + 回车交互，并直接从数据表取名（尚未在审判证物场景实机复测）。
+6. 测试基建：`SelfTest.cs` 新增 17 条魔女手册/地图断言；`tests/Suite.ps1` 强化 `map.select` 并新增 `book.browse`；`tests/lib/Harness.ps1` 改为通过 `steam.exe -applaunch 3101040` 启动并仅匹配 `manosaba` 窗口。
+
+**实机验证（2026-12-24）**：
+- `unit.selftest`：**PASS**（`SELFTEST SUMMARY total=87 pass=87 fail=0`）。
+- `menu.title`：**PASS**（5/5，`A11yFocus: ui=CustomUI items=5`）。
+- `map.select`：**PASS**（10/10，真实 `Adv08`：`WitchBookMapAreasPatch: _displayableAreas=5` 无重复，`End` → 牢房 (5/5)、`Home` → 淋浴房 (1/5)、`Down` → 招待所 (2/5)、`Enter` → `chosenAreaId=[String:FrontGuesthouse]` 并进入 `Adv10`）。
+- `book.browse`：**PASS**（8/8，真实存档打开图鉴：`ScreenAssist: 播报 魔女手册，线索页。希罗的钢笔。二阶堂希罗原本持有的钢笔。`，零误触发 `MAPCHOICE`，`A11yFocus: ui=WitchBookUi items=7`，`Down` 移动焦点，`Esc` 正常关闭）。
 
 ### v0.1.1.0（交互层按 Framework 第 0 条纪律重整；有配音剧情默认零朗读）
 
